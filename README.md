@@ -20,6 +20,8 @@ replies from the service are read and discarded.
   target. If some of them are TCP clients, nothing plays until all of those services have
   connected; then everything starts together. All or nothing: if one target can't be used, none
   start.
+- **Play in batches**: more records than can play at once (an event of 30 sensors) play as groups of
+  N started together, one group after another, on the server. Now Playing shows the run with Stop all.
 - **Global limit**: at most 10 replays (configurable) run at once, for all users together.
 - **Now playing tab**: every running replay, live; replays started together share one card with a
   tab per record. Leaving the tab doesn't stop anything.
@@ -306,6 +308,16 @@ through to the backend on port 8080.
        then all of them start together. A client that disconnects before the start is waited for
        again. Stop, a failed record, or the connect timeout (`replay.group-connect-timeout-ms`) ends
        the whole group. The server refuses a group of fewer than 2 with a 400.
+     - **Play in batches**: in the same dialog (also from *Play event*), tick **Play in batches** and set
+       the records per batch (at most the replay limit). More records than the limit always play in
+       batches. The server plays batch 1 as a Play together group, waits until every record of it has
+       ended, then starts batch 2, and so on. A batch that finds the slots taken or a target busy
+       waits and tries again (up to 10 minutes, then its records fail with that reason); a batch that
+       cannot start for another reason fails its records and the run goes on. Records of one batch
+       need different targets: **Spread ports** moves a repeated target to the next free port in its
+       batch. Now Playing lists the batch runs of every pod: progress, each record's result
+       (completed, failed with the reason, stopped, skipped) and **Stop all**, which stops the playing
+       batch and skips the rest. Finished runs stay listed for an hour.
    - **Speed**: Play, Play together and the playlist have a **Speed** choice: *Normal (as recorded)*, which is
      always the default, or ×2, ×5, ×10, ×20. Faster keeps every message, in order, with the same relative
      spacing (a message recorded at second 10 leaves at second 2 at ×5). Records played together share one
@@ -521,6 +533,7 @@ captures stay in S3). What each part does:
 | Replay limit | `replay.max-active-replays` counts the replays of all pods (`replay_slots`). |
 | Targets | One host:port (or listen port) is used by one replay in the whole cluster (`replay_targets`); `TARGET_BUSY` names the user. |
 | Now Playing | Every pod shows every pod's replays (`live_sessions`, refreshed twice a second). Stop, jump and editing a playlist reach the pod that runs the replay. A replay stays on the pod that started it. |
+| Batch runs | A run plays on the pod that started it; its view is kept in `batch_runs`, so every pod lists it and answers `GET /api/batches/{id}`. Stop all reaches the pod running it. A pod's runs go when it leaves or dies. |
 | Uploads | A file stays on the pod that received it; saving it through another pod streams it from the first. |
 | Auto tagging, event scans | A job runs on the pod that created it; uploads, Start and Cancel reaching another pod are sent there. Everyone sees its progress. |
 | History | One shared list; entries from all pods are kept. |
@@ -657,8 +670,9 @@ backend/                          Maven project; all versions pinned in pom.xml 
     uploadHandling/        UploadService: uploads in progress (hash and scan)
     playback/              the engine: ReplayEngine (sessions, target locks), ReplaySession (one thread
                            per session), ItemPlayer (timing and seeking), PreciseClock, Control
+                           BatchService, BatchRun, BatchPlan (play in batches), BatchSharing
       model/               what other packages exchange with the engine: SessionView, HistoryEntry,
-                           ItemRequest, Target, ScriptSource, ReplayListener
+                           ItemRequest, Target, ScriptSource, ReplayListener, BatchView
       transport/           TCP/UDP sockets for each connection mode
     persistence/           BlobStore (the storage interface), FileCache (local copies of pcap files)
       s3/                  S3BlobStore: AWS S3 and S3-compatible servers; S3Clients (shared with the archive)
@@ -962,6 +976,9 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `POST` / `PUT` / `DELETE /api/playlists[/{id}]` | saved playlists |
 | `GET /api/history` | recent runs |
 | `GET` / `POST /api/sessions` | running replays / start one (a single replay or a playlist; optional `playlistName` is recorded in History; optional `speed`, default 1 = as recorded, 0.1 to 100, else `400 INVALID_SPEED`) |
+| `POST /api/batches` | `{items, batchSize, spreadPorts?, name?, startedBy, speed?}`: play in batches of `batchSize` (1 to the replay limit, else 400 `INVALID_BATCH_SIZE`), one after another |
+| `GET /api/batches`, `GET /api/batches/{id}` | batch runs of every pod (newest first) / one run: `status` RUNNING, DONE, STOPPED; per record `status`, `failureCode`, messages sent; `summary` counts |
+| `POST /api/batches/{id}/stop` | `{by}`: Stop all (forwarded to the pod running it) |
 | `POST /api/sessions/group` | play 2 or more records together (one replay each, common start, all or nothing; waits for TCP clients; optional `speed` for all of them); fewer than 2 → 400 `GROUP_TOO_SMALL` |
 | `POST /api/sessions/{id}/stop` | stop |
 | `POST /api/sessions/{id}/seek` | jump the current item to `positionUs` |

@@ -311,7 +311,7 @@ public class ReplaySession implements Runnable {
             version++;
             return items.size();
         });
-        engine.listener().itemFinished(historyEntry(item, index, total, started, outcome));
+        engine.itemFinished(historyEntry(item, index, total, started, outcome));
     }
 
     /** Takes the target, prepares the script and plays it; always releases the target and transport. */
@@ -461,7 +461,7 @@ public class ReplaySession implements Runnable {
                 sent, missed, totalMessages, bytes,
                 outcome.result().name(), outcome.result() == EItemStatus.STOPPED ? stoppedBy.get() : null,
                 failure == null ? null : failure.code(), failure == null ? null : failure.params(),
-                playlist ? new HistoryEntry.PlaylistRef(id, index + 1, total, playlistName) : null, speed);
+                playlist ? new HistoryEntry.PlaylistRef(id, index + 1, total, playlistName) : null, speed, id);
     }
 
     Transport createTransport(SessionItem item) {

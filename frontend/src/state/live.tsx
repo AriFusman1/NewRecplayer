@@ -77,7 +77,7 @@ export function useRoom() {
     if (!known || count <= free) return null;
     return free === 0 ? t('usage.full', { max: usage.max }) : t('select.noRoom', { free, max: usage.max, n: count });
   };
-  return { free, blockedFor };
+  return { free, max: usage.max, blockedFor };
 }
 
 export function useLive(): LiveState {

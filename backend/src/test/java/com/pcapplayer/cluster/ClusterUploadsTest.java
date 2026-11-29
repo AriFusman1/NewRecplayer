@@ -76,7 +76,7 @@ class ClusterUploadsTest {
         UploadService uploads = new UploadService(dir.resolve("uploads-" + name), new CaptureScanner(ExtractionSettings.defaults()), 60_000);
         uploads.share(new ClusterUploads(node));
         Router router = Router.router(vertx);
-        ClusterRoutes.mount(router, new Http(vertx), null, node, uploads, null);
+        ClusterRoutes.mount(router, new Http(vertx), null, node, uploads, null, null);
         int port = Integer.parseInt(node.address().substring(node.address().lastIndexOf(':') + 1));
         vertx.createHttpServer().requestHandler(router).listen(port, "127.0.0.1").toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         return uploads;

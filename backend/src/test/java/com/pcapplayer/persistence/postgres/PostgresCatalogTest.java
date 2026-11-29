@@ -257,7 +257,7 @@ class PostgresCatalogTest {
 
     private static HistoryEntry history(String id) {
         return new HistoryEntry(id, "r1", "rec", "cat", "UDP_SERVER", "10.0.0.1:1", "tester", 1, 2, 1, 0, 1, 1, "COMPLETED",
-                null, null, Map.of(), null, 1.0);
+                null, null, Map.of(), null, 1.0, null);
     }
 
     private long nextSeq() throws Exception {

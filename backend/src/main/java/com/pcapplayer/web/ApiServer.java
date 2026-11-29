@@ -6,12 +6,14 @@ import com.pcapplayer.cluster.ClusterNode;
 import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.persistence.BlobStore;
 import com.pcapplayer.persistence.FileCache;
+import com.pcapplayer.playback.BatchService;
 import com.pcapplayer.playback.ReplayEngine;
 import com.pcapplayer.playback.SessionControl;
 import com.pcapplayer.recordManagement.service.CatalogService;
 import com.pcapplayer.uploadHandling.UploadService;
 import com.pcapplayer.web.live.LiveHub;
 import com.pcapplayer.web.routes.AutoTagRoutes;
+import com.pcapplayer.web.routes.BatchRoutes;
 import com.pcapplayer.web.routes.CatalogRoutes;
 import com.pcapplayer.web.routes.ClusterRoutes;
 import com.pcapplayer.web.routes.EventRoutes;
@@ -43,7 +45,8 @@ public class ApiServer {
      */
     public record Services(CatalogService catalog, UploadService uploads, FileCache cache,
                            ReplayEngine engine, LiveHub hub, BlobStore store, BooleanSupplier ready,
-                           TagJobService tagJobs, ArchiveService archive, SessionControl sessions, ClusterNode cluster) {
+                           TagJobService tagJobs, ArchiveService archive, SessionControl sessions, ClusterNode cluster,
+                           BatchService batches) {
     }
 
     private ApiServer() {
@@ -68,9 +71,10 @@ public class ApiServer {
         EventRoutes.mount(router, http, services.catalog().events(), services.catalog().suggestions());
         AutoTagRoutes.mount(router, http, services.catalog().tagRules(), services.tagJobs(), services.archive());
         ReplayRoutes.mount(router, http, services.engine(), services.sessions());
+        BatchRoutes.mount(router, http, services.batches());
 
         if (services.cluster() != null) {
-            ClusterRoutes.mount(router, http, services.engine(), services.cluster(), services.uploads(), services.tagJobs());
+            ClusterRoutes.mount(router, http, services.engine(), services.cluster(), services.uploads(), services.tagJobs(), services.batches());
         }
         router.route("/api/*").handler(context -> Http.json(context, Http.NOT_FOUND, Map.of("code", "NOT_FOUND", "message", "No such endpoint")));
 

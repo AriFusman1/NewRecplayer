@@ -1,8 +1,10 @@
 package com.pcapplayer.cluster;
 
 import com.pcapplayer.errorHandling.ApiException;
+import com.pcapplayer.playback.BatchService;
 import com.pcapplayer.playback.ReplayEngine;
 import com.pcapplayer.playback.ReplayFailure;
+import com.pcapplayer.playback.model.BatchView;
 import com.pcapplayer.playback.model.ItemRequest;
 import com.pcapplayer.playback.model.SessionView;
 import com.pcapplayer.playback.model.Target;
@@ -29,6 +31,7 @@ import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -48,7 +51,7 @@ class ClusterTest {
     private static final int MAX = 10;
 
     /** One pod: its node, engine, steering, and internal HTTP server. */
-    private record Pod(ClusterNode node, ReplayEngine engine, ClusterSessions sessions, HttpServer server) {
+    private record Pod(ClusterNode node, ReplayEngine engine, ClusterSessions sessions, HttpServer server, BatchService batches) {
     }
 
     private HikariDataSource dataSource;
@@ -88,10 +91,41 @@ class ClusterTest {
         ClusterSessions sessions = new ClusterSessions(node, engine, new QuietListener(), new ClusterForwarder(node));
         Router router = Router.router(vertx);
         router.route("/internal/*").handler(BodyHandler.create(false));
-        ClusterRoutes.mount(router, new Http(vertx), engine, node, null, null); // uploads and jobs: ClusterUploadsTest, TagJobClusterTest
+        BatchService batches = new BatchService(engine, recordId -> recordId, new ClusterBatches(node, new ClusterForwarder(node)),
+                BatchService.Settings.defaults(), Clock.systemUTC());
+        // uploads and jobs: ClusterUploadsTest, TagJobClusterTest
+        ClusterRoutes.mount(router, new Http(vertx), engine, node, null, null, batches);
         HttpServer server = vertx.createHttpServer().requestHandler(router).listen(port, "127.0.0.1")
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
-        return new Pod(node, engine, sessions, server);
+        return new Pod(node, engine, sessions, server, batches);
+    }
+
+    @Test
+    void aBatchRunIsSeenAndStoppedFromAnotherPod() throws Exception {
+        BatchView started = a.batches().start(new BatchService.StartRequest(waiting("a", 3), 2, false, "Nightly", "dana", null));
+        waitUntil("b sees the run playing", () -> b.batches().views().stream()
+                .anyMatch(view -> view.id().equals(started.id()) && view.summary().playing() == 2));
+        assertEquals("pod-a", b.batches().get(started.id()).pod());
+
+        b.batches().stop(started.id(), "omer");
+
+        waitUntil("the run stopped", () -> "STOPPED".equals(a.batches().get(started.id()).status()));
+        waitUntil("b sees it stopped", () -> "STOPPED".equals(b.batches().get(started.id()).status()));
+        BatchView stopped = b.batches().get(started.id());
+        assertEquals("omer", stopped.stoppedBy());
+        assertEquals(List.of("STOPPED", "STOPPED", "SKIPPED"), stopped.items().stream().map(BatchView.Item::status).toList());
+    }
+
+    @Test
+    void aBatchRunGoesWithItsPod() throws Exception {
+        BatchView started = a.batches().start(new BatchService.StartRequest(waiting("a", 2), 2, false, null, "dana", null));
+        waitUntil("b sees the run", () -> b.batches().views().stream().anyMatch(view -> view.id().equals(started.id())));
+
+        a.engine().stopAll("test");
+        a.node().stop(); // a leaves the cluster
+
+        assertTrue(b.batches().views().stream().noneMatch(view -> view.id().equals(started.id())));
+        assertEquals("BATCH_NOT_FOUND", assertThrows(ApiException.class, () -> b.batches().get(started.id())).code());
     }
 
     @Test

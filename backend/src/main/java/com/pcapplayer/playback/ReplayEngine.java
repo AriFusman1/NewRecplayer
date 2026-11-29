@@ -1,6 +1,7 @@
 package com.pcapplayer.playback;
 
 import com.pcapplayer.pcapProcessing.script.EConnectionMode;
+import com.pcapplayer.playback.model.HistoryEntry;
 import com.pcapplayer.playback.model.ItemRequest;
 import com.pcapplayer.playback.model.ReplayListener;
 import com.pcapplayer.playback.model.ScriptSource;
@@ -19,8 +20,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
@@ -32,6 +37,8 @@ import java.util.concurrent.Executors;
  * running items play to the same target IP:port or listen on the same port.
  */
 public class ReplayEngine {
+
+    private static final Logger LOG = Logger.getLogger(ReplayEngine.class.getName());
 
     /** Slowest and fastest replay speeds (recorded time per real time). */
     public static final double MIN_SPEED = 0.1;
@@ -73,6 +80,7 @@ public class ReplayEngine {
 
     private final ScriptSource source;
     private final ReplayListener listener;
+    private final List<Consumer<HistoryEntry>> finishedObservers = new CopyOnWriteArrayList<>();
     private final Settings settings;
     private final ConcurrentMap<String, ReplaySession> sessions = new ConcurrentHashMap<>();
 
@@ -136,6 +144,24 @@ public class ReplayEngine {
 
     ReplayListener listener() {
         return listener;
+    }
+
+    /** Also tells {@code observer} of every finished item (batch runs follow their replays this way). */
+    public void onItemFinished(Consumer<HistoryEntry> observer) {
+        finishedObservers.add(observer);
+    }
+
+    /** One item ended: history and Now Playing first, then the observers. */
+    void itemFinished(HistoryEntry entry) {
+        listener.itemFinished(entry);
+
+        for (Consumer<HistoryEntry> observer : finishedObservers) {
+            try {
+                observer.accept(entry);
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "An item-finished observer failed", e);
+            }
+        }
     }
 
     Settings settings() {
@@ -485,7 +511,7 @@ public class ReplayEngine {
         changed();
     }
 
-    private static void requireSpeed(double speed) {
+    static void requireSpeed(double speed) {
         if (!(speed >= MIN_SPEED && speed <= MAX_SPEED)) {
             throw new ReplayFailure("INVALID_SPEED", Map.of("speed", speed, "min", MIN_SPEED, "max", MAX_SPEED),
                     "Speed must be between " + MIN_SPEED + " and " + MAX_SPEED);

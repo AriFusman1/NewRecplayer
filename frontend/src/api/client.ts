@@ -2,7 +2,7 @@ import type {
   Catalog, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
   Session, Tag, UploadResult, IcdSummary, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
   DecodeReport, TagRule, TagRulesView, TagJob, TagJobSummary, CreateTagJob, ArchiveFolder, ArchivePreview,
-  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, EventSuggestions, TrackTimeline, BusiestWindow, CreateEvent, PcapEvent,
+  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, EventSuggestions, BatchRun, TrackTimeline, BusiestWindow, CreateEvent, PcapEvent,
 } from './types';
 
 /** An error answer from the backend: `code` is translated by the UI. */
@@ -131,6 +131,11 @@ export const api = {
   start: (items: ItemRequest[], playlist: boolean, startedBy: string, playlistName: string | null = null, speed = 1) =>
     call<Session>('POST', '/api/sessions', { items, playlist, startedBy, playlistName, speed }),
   /** "Play together": one replay per item, all starting at once; nothing starts if any target fails. */
+  /** Plays the records in batches of `batchSize`, one batch after another (on the server). */
+  startBatch: (body: { items: ItemRequest[]; batchSize: number; spreadPorts?: boolean; name?: string; startedBy: string; speed?: number }) =>
+    call<BatchRun>('POST', '/api/batches', body),
+  batches: () => call<BatchRun[]>('GET', '/api/batches'),
+  stopBatch: (id: string, by: string) => call<void>('POST', `/api/batches/${id}/stop`, { by }),
   startGroup: (items: ItemRequest[], startedBy: string, speed = 1) =>
     call<Session[]>('POST', '/api/sessions/group', { items, startedBy, speed }),
   stop: (id: string, by: string) => call<void>('POST', `/api/sessions/${id}/stop`, { by }),
