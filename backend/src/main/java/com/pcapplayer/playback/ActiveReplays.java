@@ -1,5 +1,9 @@
 package com.pcapplayer.playback;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
@@ -11,20 +15,29 @@ import java.util.logging.Logger;
  * <p>
  * Callers are HTTP worker threads (several at once) and the replay threads themselves, so every
  * method is {@code synchronized}: checking for room and taking it is one atomic step, and two
- * users pressing Play at the same moment can never get past the limit together. The app runs as
- * one process with one engine, so a plain Java lock is all that is needed.
+ * users pressing Play at the same moment can never get past the limit together. With several pods,
+ * the slots are also taken in the cluster ({@link ReplayCoordination}), so the limit holds for all of
+ * them together.
  */
 final class ActiveReplays {
 
     private static final Logger LOG = Logger.getLogger(ActiveReplays.class.getName());
 
     private final int max;
+    private final ReplayCoordination coordination;
+    /** The cluster's tokens for the slots this pod holds (empty with one pod). */
+    private final Deque<String> tokens = new ArrayDeque<>();
     private int active;
     /** Set on server shutdown: nothing new may start. */
     private boolean closed;
 
     ActiveReplays(int max) {
+        this(max, ReplayCoordination.NONE);
+    }
+
+    ActiveReplays(int max, ReplayCoordination coordination) {
         this.max = max;
+        this.coordination = coordination;
     }
 
     /**
@@ -41,6 +54,7 @@ final class ActiveReplays {
             throw new ReplayFailure("ACTIVE_LIMIT", Map.of("free", free, "requested", count, "max", max),
                     "There are " + free + " free slots and you tried to start " + count);
         }
+        tokens.addAll(coordination.takeSlots(count, max)); // all or nothing in the cluster too
         active += count;
     }
 
@@ -53,6 +67,9 @@ final class ActiveReplays {
             LOG.warning("Released " + count + " replay slot(s) but only " + active + " were taken: a slot was released twice");
         }
         active = Math.max(0, active - count);
+        List<String> given = new ArrayList<>();
+        for (int i = 0; i < count && !tokens.isEmpty(); i++) given.add(tokens.pop());
+        if (!given.isEmpty()) coordination.releaseSlots(given);
         if (active == 0) notifyAll(); // awaitIdle
     }
 
@@ -61,7 +78,14 @@ final class ActiveReplays {
         closed = true;
     }
 
+    /** Replays running now: in the whole cluster with several pods, else on this pod. */
     synchronized int active() {
+        int cluster = coordination.activeCount();
+        return cluster >= 0 ? cluster : active;
+    }
+
+    /** Replays running on this pod. */
+    synchronized int activeHere() {
         return active;
     }
 
@@ -73,7 +97,7 @@ final class ActiveReplays {
     synchronized boolean awaitIdle(long ms) throws InterruptedException {
         long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms);
 
-        while (active > 0) {
+        while (active > 0) { // this pod's replays
             long leftMs = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime());
             if (leftMs <= 0) return false;
             wait(leftMs);

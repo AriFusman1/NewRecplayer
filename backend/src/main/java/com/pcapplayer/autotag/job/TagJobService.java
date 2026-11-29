@@ -1,9 +1,11 @@
 package com.pcapplayer.autotag.job;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.pcapplayer.autotag.archive.ArchiveObject;
 import com.pcapplayer.autotag.archive.ArchiveService;
 import com.pcapplayer.autotag.archive.TimeSpan;
 import com.pcapplayer.autotag.rules.TagRule;
+import com.pcapplayer.common.Json;
 import com.pcapplayer.common.Strings;
 import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.icd.model.IcdDefinition;
@@ -39,6 +41,10 @@ import java.util.stream.Stream;
  * uploaded files and the workers' decompressed copies. It is deleted when the job ends, fails or is
  * cancelled, and the whole tree is cleared at start-up. <b>Restarts.</b> A job that was not finished
  * when the server stopped is marked FAILED ("interrupted") at start-up; jobs are not resumed.
+ * <p>
+ * <b>Several pods.</b> A job runs on the pod that created it ({@link TagJob#ownerPod}). Uploads, start and cancel
+ * reaching another pod are sent to that pod ({@link JobCluster}); everyone sees its progress through the shared
+ * catalog. A job whose pod died is failed ("interrupted") by the others.
  */
 public class TagJobService {
 
@@ -83,9 +89,17 @@ public class TagJobService {
     private final TagJobRunner runner;
     private final ExecutorService queue;
     private final Map<String, LiveJob> live = new ConcurrentHashMap<>();
+    private final JobCluster cluster;
 
     public TagJobService(CatalogRepository repo, CatalogService catalog, ArchiveService archive, ExtractionSettings extraction,
                          Settings settings, Clock clock) {
+        this(repo, catalog, archive, extraction, settings, clock, JobCluster.NONE);
+    }
+
+    /** @param cluster the other pods ({@link JobCluster#NONE} with one pod) */
+    public TagJobService(CatalogRepository repo, CatalogService catalog, ArchiveService archive, ExtractionSettings extraction,
+                         Settings settings, Clock clock, JobCluster cluster) {
+        this.cluster = cluster;
         this.repo = repo;
         this.catalog = catalog;
         this.archive = archive;
@@ -112,7 +126,7 @@ public class TagJobService {
         deleteTree(jobsDir);
 
         for (TagJob job : repo.tagJobs()) {
-            if (job.status().finished() || live.containsKey(job.id())) continue;
+            if (job.status().finished() || live.containsKey(job.id()) || runsElsewhere(job)) continue;
             save(job.withStatus(ETagJobStatus.FAILED, INTERRUPTED, job.startedAtMs(), clock.millis()));
         }
     }
@@ -143,7 +157,7 @@ public class TagJobService {
         ETagJobStatus status = request.kind().local() ? ETagJobStatus.UPLOADING : ETagJobStatus.PENDING;
         TagJob job = new TagJob(UUID.randomUUID().toString(), category.id(), category.name(), icd == null ? null : icd.id(), source,
                 rules, event == null && request.evaluateOnly(), Strings.trimToEmpty(request.createdBy()), status, null, 0, bytes, 0,
-                clock.millis(), 0, 0, inputs, List.of(), purpose, event);
+                clock.millis(), 0, 0, inputs, List.of(), purpose, event, cluster.podId());
         LiveJob liveJob = new LiveJob(job, jobsDir.resolve(job.id()));
 
         try {
@@ -172,6 +186,8 @@ public class TagJobService {
 
     /** Local uploads are complete: the job joins the queue. Files that never arrived are FAILED. */
     public TagJob start(String jobId) {
+        String owner = remoteOwner(jobId);
+        if (owner != null) return fromJson(cluster.forward(owner, "POST", "/internal/tag-jobs/" + jobId + "/start", Map.of()));
         LiveJob liveJob = requireLive(jobId);
         TagJob job = liveJob.update(current -> {
             if (current.status() != ETagJobStatus.UPLOADING) {
@@ -186,6 +202,8 @@ public class TagJobService {
 
     /** Stops the job; finished jobs are left as they are. */
     public TagJob cancel(String jobId) {
+        String owner = remoteOwner(jobId);
+        if (owner != null) return fromJson(cluster.forward(owner, "POST", "/internal/tag-jobs/" + jobId + "/cancel", Map.of()));
         LiveJob liveJob = live.get(jobId);
         if (liveJob == null) return require(jobId);
         liveJob.cancel();
@@ -200,9 +218,14 @@ public class TagJobService {
         return liveJob.snapshot();
     }
 
-    /** Fails jobs whose upload stopped long ago (the browser was closed). */
+    /** Fails jobs whose upload stopped long ago (the browser was closed), and jobs whose pod died. */
     public void purgeAbandoned() {
         long now = clock.millis();
+
+        for (TagJob job : repo.tagJobs()) {
+            if (job.status().finished() || live.containsKey(job.id()) || job.ownerPod() == null || cluster.alive(job.ownerPod())) continue;
+            save(job.withStatus(ETagJobStatus.FAILED, INTERRUPTED, job.startedAtMs(), now));
+        }
 
         for (LiveJob liveJob : List.copyOf(live.values())) {
             TagJob job = liveJob.snapshot();
@@ -254,6 +277,35 @@ public class TagJobService {
         TagJob job = require(jobId);
         if (status == null) return job;
         return job.withResults(job.filesDone(), job.bytesDone(), job.results().stream().filter(result -> result.status() == status).toList());
+    }
+
+    // ------------------------------------------------------------------ several pods
+
+    /**
+     * The pod running a job that is not this pod's, while it is alive and the job unfinished; null for this pod's
+     * jobs (and with one pod).
+     */
+    public String remoteOwner(String jobId) {
+        if (live.containsKey(jobId)) return null;
+        TagJob job = repo.tagJob(jobId);
+        return job != null && runsElsewhere(job) && !job.status().finished() ? job.ownerPod() : null;
+    }
+
+    /** host:port and secret for sending a job's file to the pod that runs it (see {@link #remoteOwner}). */
+    public String ownerAddress(String pod) {
+        return cluster.addressOf(pod);
+    }
+
+    public String clusterSecret() {
+        return cluster.secret();
+    }
+
+    private boolean runsElsewhere(TagJob job) {
+        return job.ownerPod() != null && !job.ownerPod().equals(cluster.podId()) && cluster.alive(job.ownerPod());
+    }
+
+    private static TagJob fromJson(JsonNode json) {
+        return json == null ? null : Json.MAPPER.convertValue(json, TagJob.class);
     }
 
     // ------------------------------------------------------------------ helpers

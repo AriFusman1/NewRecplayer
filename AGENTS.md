@@ -66,7 +66,8 @@ Backend packages under `backend/src/main/java/com/pcapplayer/`:
 | `recordManagement/{service,model,repository}` | catalog business rules (records, ICDs, events), stored data, `CatalogRepository` |
 | `uploadHandling` | `UploadService` |
 | `playback`, `playback/model`, `playback/transport` | replay engine, its exchange types, sockets |
-| `persistence`, `persistence/{s3,filesystem}` | `BlobStore` and its implementations, `FileCache` |
+| `persistence`, `persistence/{s3,filesystem,postgres}` | `BlobStore` and its implementations, `FileCache`; the optional PostgreSQL catalog |
+| `cluster` | several pods sharing PostgreSQL: pods, replay limit and targets, Now Playing, calls between pods |
 | `errorHandling` | `ApiException` |
 | `common` | `Json`, `Strings`, `Secrets` |
 
@@ -99,7 +100,10 @@ in `testSupport`. Frontend layout: `api/`, `state/`, `pages/`, `components/`, `u
 - **Layers**: routes only parse requests and call a service; business rules live in services;
   storage is accessed only through `CatalogRepository`.
 - **Catalog writes** go through `CatalogSupport.mutate(...)`. Do slow work (parsing, uploading)
-  before it, outside the lock.
+  before it, outside the lock. With PostgreSQL several pods share the catalog: the lock is cluster-wide,
+  and anything kept only in one pod's memory (running replays, jobs, uploads) needs a cluster path
+  (see `cluster/`). PostgreSQL tests use Testcontainers (`testSupport/PostgresTestDatabase`) and skip
+  without Docker.
 - **Errors**: throw `ApiException(status, code, params, message)`, or `ReplayFailure` in replay code.
   Every `code` needs `err.<CODE>` (warnings: `warn.<CODE>`) in both `i18n/en.ts` and `i18n/he.ts`.
 - **UI strings** go in both `en.ts` and `he.ts`; the Hebrew file must have every English key or the

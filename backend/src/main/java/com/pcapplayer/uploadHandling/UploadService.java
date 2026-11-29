@@ -27,7 +27,8 @@ import java.util.stream.Stream;
 
 /**
  * Files that were uploaded and scanned but not yet saved as a record. They live under the work
- * directory and expire after a while.
+ * directory and expire after a while. With several pods, an upload another pod received is fetched
+ * from it when it is needed here ({@link UploadSharing}).
  */
 public class UploadService {
 
@@ -46,6 +47,7 @@ public class UploadService {
     private final CaptureScanner scanner;
     private final long expireMs;
     private final Map<String, Upload> uploads = new ConcurrentHashMap<>();
+    private volatile UploadSharing sharing = UploadSharing.NONE;
 
     /** Hashes uploads while the scanner reads them. */
     private final ExecutorService hasher = Executors.newCachedThreadPool(task -> {
@@ -61,6 +63,11 @@ public class UploadService {
         try (Stream<Path> leftovers = Files.list(this.dir)) { // leftovers from a previous run
             leftovers.forEach(UploadService::discardQuietly);
         }
+    }
+
+    /** Shares uploads with other pods (set once, at start-up, when there are several). */
+    public void share(UploadSharing sharing) {
+        this.sharing = sharing;
     }
 
     /** A fresh temp path for an incoming upload. */
@@ -95,6 +102,7 @@ public class UploadService {
         Upload upload = new Upload(UUID.randomUUID().toString(), pcap, name, size, sha256, summary, uploadedBy,
                 System.currentTimeMillis());
         uploads.put(upload.id(), upload);
+        sharing.registered(upload);
         return upload;
     }
 
@@ -132,6 +140,7 @@ public class UploadService {
             Upload upload = new Upload(UUID.randomUUID().toString(), temp, originalName, Files.size(temp), sha256, summary,
                     uploadedBy, System.currentTimeMillis());
             uploads.put(upload.id(), upload);
+            sharing.registered(upload);
             return upload;
         } catch (IOException e) {
             discardAfter(hashing, temp);
@@ -157,20 +166,36 @@ public class UploadService {
         }
     }
 
+    /** An upload of this pod, or of another pod (then copied here first). */
     public Upload get(String id) {
         Upload upload = uploads.get(id);
+
+        if (upload == null && id != null) {
+            Path target = newTempPath();
+            upload = sharing.fetch(id, target);
+            if (upload != null) uploads.put(id, upload); // another pod received it; it is this pod's copy now
+            else discardQuietly(target);
+        }
         if (upload == null) throw ApiException.notFound("UPLOAD_EXPIRED", Map.of(), "The uploaded file is no longer available; upload it again");
         return upload;
+    }
+
+    /** The file of an upload received by this pod, or null (another pod asks for it). */
+    public Path localPath(String id) {
+        Upload upload = id == null ? null : uploads.get(id);
+        return upload == null ? null : upload.path();
     }
 
     /** Removes the upload from the registry; the caller owns the file afterwards. */
     public void consume(String id) {
         uploads.remove(id);
+        sharing.removed(id);
     }
 
     public void discard(String id) {
         Upload upload = uploads.remove(id);
         if (upload != null) discardQuietly(upload.path());
+        sharing.removed(id);
     }
 
     public void purgeExpired() {
@@ -179,6 +204,7 @@ public class UploadService {
         uploads.values().removeIf(upload -> {
             if (now - upload.createdAtMs() <= expireMs) return false;
             discardQuietly(upload.path());
+            sharing.removed(upload.id());
             return true;
         });
     }

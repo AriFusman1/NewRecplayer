@@ -2,7 +2,15 @@ package com.pcapplayer;
 
 import com.pcapplayer.autotag.archive.ArchiveService;
 import com.pcapplayer.autotag.archive.S3ArchiveStore;
+import com.pcapplayer.autotag.job.JobCluster;
 import com.pcapplayer.autotag.job.TagJobService;
+import com.pcapplayer.cluster.ClusterForwarder;
+import com.pcapplayer.cluster.ClusterJobs;
+import com.pcapplayer.cluster.ClusterNode;
+import com.pcapplayer.cluster.ClusterReplayCoordination;
+import com.pcapplayer.cluster.ClusterSessions;
+import com.pcapplayer.cluster.ClusterUploads;
+import com.pcapplayer.common.Strings;
 import com.pcapplayer.configuration.AppConfig;
 import com.pcapplayer.configuration.ConfigLoader;
 import com.pcapplayer.icd.loading.IcdRegistry;
@@ -18,7 +26,10 @@ import com.pcapplayer.persistence.postgres.PostgresChangeListener;
 import com.pcapplayer.persistence.postgres.PostgresDatabase;
 import com.pcapplayer.persistence.postgres.PostgresDocumentStore;
 import com.pcapplayer.persistence.s3.S3BlobStore;
+import com.pcapplayer.playback.LocalSessionControl;
+import com.pcapplayer.playback.ReplayCoordination;
 import com.pcapplayer.playback.ReplayEngine;
+import com.pcapplayer.playback.SessionControl;
 import com.pcapplayer.playback.model.HistoryEntry;
 import com.pcapplayer.recordManagement.repository.BlobDocumentStore;
 import com.pcapplayer.recordManagement.repository.CatalogRepository;
@@ -31,6 +42,8 @@ import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.concurrent.TimeUnit;
@@ -78,10 +91,16 @@ public final class Main {
                 () -> hubRef.get().catalogChanged());
         LiveHub hub = new LiveHub(entry -> storeHistory(catalog, entry));
         hubRef.set(hub);
+        ClusterNode cluster = dataSource == null ? null : new ClusterNode(dataSource, podId(config), advertisedAddress(config));
+        if (cluster != null) cluster.start();
         ReplayEngine engine = new ReplayEngine(catalog.scriptSource(), hub,
                 new ReplayEngine.Settings(config.replay().connectTimeoutMs(), config.replay().maxActiveReplays(),
                         config.replay().groupConnectTimeoutMs(), config.replay().tcpKeepTrying(),
-                        config.replay().tcpRetryIntervalMs()));
+                        config.replay().tcpRetryIntervalMs()),
+                cluster == null ? ReplayCoordination.NONE : new ClusterReplayCoordination(cluster));
+        ClusterSessions clusterSessions = cluster == null ? null : new ClusterSessions(cluster, engine, hub, new ClusterForwarder(cluster));
+        SessionControl sessions = clusterSessions == null ? new LocalSessionControl(engine) : clusterSessions;
+        if (clusterSessions != null) clusterSessions.start();
 
         ArchiveService archive = new ArchiveService(config.archiveS3().configured() ? new S3ArchiveStore(config.archiveS3()) : null,
                 config.autoTag().maxFilesPerRun());
@@ -90,21 +109,22 @@ public final class Main {
                         Math.max(1, config.autoTag().maxConcurrentJobs()), config.autoTag().floatTolerance(), work,
                         TimeUnit.MINUTES.toMillis(config.upload().expireMinutes()),
                         TimeUnit.MINUTES.toMicros(Math.max(0, config.events().archiveMarginMinutes()))),
-                Clock.systemUTC());
+                Clock.systemUTC(), cluster == null ? JobCluster.NONE : new ClusterJobs(cluster, new ClusterForwarder(cluster)));
+        if (cluster != null) uploads.share(new ClusterUploads(cluster));
 
         Vertx vertx = Vertx.vertx(new VertxOptions()
                 .setMaxWorkerExecuteTime(MAX_WORKER_EXECUTE_MINUTES).setMaxWorkerExecuteTimeUnit(TimeUnit.MINUTES));
-        hub.start(vertx, engine);
+        hub.start(vertx, sessions);
         AtomicBoolean ready = new AtomicBoolean();
         startHttp(vertx, config, new ApiServer.Services(catalog, uploads, cache, engine, hub, store, ready::get,
-                tagJobs, archive));
+                tagJobs, archive, sessions, cluster));
         schedulePurge(vertx, uploads, tagJobs);
         loadMetadata(vertx, repo, ready, tagJobs, postgres == null ? () -> { } : () -> {
             CatalogImport.importIfEmpty(postgres, new BlobDocumentStore(store));
             // other pods' writes reach this pod's memory and its viewers
             new PostgresChangeListener(dataSource, postgres, () -> refreshCatalog(repo, hub)).start();
         });
-        registerShutdownHook(vertx, engine);
+        registerShutdownHook(vertx, engine, cluster);
     }
 
     private static BlobStore createBlobStore(AppConfig config) throws IOException {
@@ -150,6 +170,36 @@ public final class Main {
     }
 
     /** Readiness stays DOWN until the metadata is loaded; retries periodically (storage may start later). */
+    /** The pod's id in the cluster: configured, else the host name and the port (two local instances differ). */
+    private static String podId(AppConfig config) {
+        if (!Strings.isBlank(config.cluster().podId())) return config.cluster().podId().trim();
+        String host = Strings.blankToNull(System.getenv("HOSTNAME"));
+
+        if (host == null) {
+            try {
+                host = InetAddress.getLocalHost().getHostName();
+            } catch (UnknownHostException e) {
+                host = "pod";
+            }
+        }
+        return host + ":" + config.server().port();
+    }
+
+    /** Where the other pods reach this one: configured host, else env POD_IP, else this host's address; with the port. */
+    private static String advertisedAddress(AppConfig config) {
+        String host = Strings.blankToNull(config.cluster().advertiseAddress());
+        if (host == null) host = Strings.blankToNull(System.getenv("POD_IP"));
+
+        if (host == null) {
+            try {
+                host = InetAddress.getLocalHost().getHostAddress();
+            } catch (UnknownHostException e) {
+                host = "127.0.0.1";
+            }
+        }
+        return host + ":" + config.server().port();
+    }
+
     /** Work done once before the first load (moving the catalog into PostgreSQL, starting its change listener). */
     @FunctionalInterface
     private interface BeforeLoad {
@@ -181,11 +231,12 @@ public final class Main {
         });
     }
 
-    private static void registerShutdownHook(Vertx vertx, ReplayEngine engine) {
+    private static void registerShutdownHook(Vertx vertx, ReplayEngine engine, ClusterNode cluster) {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             if (!engine.shutdown("server shutdown", SHUTDOWN_GRACE_MS)) {
                 LOG.warning("Some replays had not ended " + SHUTDOWN_GRACE_MS + " ms after being stopped");
             }
+            if (cluster != null) cluster.stop(); // leave the cluster at once instead of after the dead timeout
             vertx.close();
         }));
     }

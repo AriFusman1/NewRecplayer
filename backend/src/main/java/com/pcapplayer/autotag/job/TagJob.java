@@ -15,11 +15,12 @@ import java.util.List;
  * @param icdId         the category's ICD; for an event scan it may be null (each file's ICD is then detected)
  * @param purpose       auto-tagging, or an event scan (jobs stored before events existed load as TAG)
  * @param eventScan     the event's time range, for an event scan; null otherwise
+ * @param ownerPod      with several pods, the pod that runs the job (its local files are there); null with one pod
  */
 public record TagJob(String id, String categoryId, String categoryName, String icdId, TagJobSource source, List<TagRule> rules,
                      boolean evaluateOnly, String createdBy, ETagJobStatus status, String failureReason,
                      int filesDone, long bytesTotal, long bytesDone, long createdAtMs, long startedAtMs, long endedAtMs,
-                     List<JobInput> inputs, List<FileResult> results, EJobPurpose purpose, EventScan eventScan) {
+                     List<JobInput> inputs, List<FileResult> results, EJobPurpose purpose, EventScan eventScan, String ownerPod) {
 
     public TagJob {
         if (purpose == null) purpose = EJobPurpose.TAG;
@@ -31,11 +32,11 @@ public record TagJob(String id, String categoryId, String categoryName, String i
 
     TagJob withStatus(ETagJobStatus newStatus, String reason, long startedMs, long endedMs) {
         return new TagJob(id, categoryId, categoryName, icdId, source, rules, evaluateOnly, createdBy, newStatus, reason,
-                filesDone, bytesTotal, bytesDone, createdAtMs, startedMs, endedMs, inputs, results, purpose, eventScan);
+                filesDone, bytesTotal, bytesDone, createdAtMs, startedMs, endedMs, inputs, results, purpose, eventScan, ownerPod);
     }
 
     TagJob withResults(int done, long doneBytes, List<FileResult> newResults) {
         return new TagJob(id, categoryId, categoryName, icdId, source, rules, evaluateOnly, createdBy, status, failureReason,
-                done, bytesTotal, doneBytes, createdAtMs, startedAtMs, endedAtMs, inputs, newResults, purpose, eventScan);
+                done, bytesTotal, doneBytes, createdAtMs, startedAtMs, endedAtMs, inputs, newResults, purpose, eventScan, ownerPod);
     }
 }

@@ -227,12 +227,29 @@ public class CatalogRepository {
 
     // ---------------------------------------------------------------- reads
 
+    /**
+     * A lookup by id; with a shared store, a miss first applies what other pods wrote and looks again. A user may
+     * create something through one pod and use it through another a moment later, before the change listener ran.
+     */
+    private <T> T orRefresh(Supplier<T> lookup) {
+        T found = lookup.get();
+        if (found != null || !documents.shared()) return found;
+
+        try {
+            refresh();
+        } catch (IOException | RuntimeException e) {
+            LOG.warning("Cannot read catalog changes: " + e.getMessage());
+            return null;
+        }
+        return lookup.get();
+    }
+
     public List<Category> categories() {
         return read(() -> new ArrayList<>(categories.values()));
     }
 
     public Category category(String id) {
-        return read(() -> categories.get(id));
+        return orRefresh(() -> read(() -> categories.get(id)));
     }
 
     public List<Record> records() {
@@ -240,7 +257,7 @@ public class CatalogRepository {
     }
 
     public Record record(String id) {
-        return read(() -> records.get(id));
+        return orRefresh(() -> read(() -> records.get(id)));
     }
 
     public List<PcapFile> files() {
@@ -248,7 +265,7 @@ public class CatalogRepository {
     }
 
     public PcapFile file(String id) {
-        return read(() -> files.get(id));
+        return orRefresh(() -> read(() -> files.get(id)));
     }
 
     public PcapFile fileBySha(String sha256) {
@@ -264,7 +281,7 @@ public class CatalogRepository {
     }
 
     public SavedPlaylist playlist(String id) {
-        return read(() -> playlists.get(id));
+        return orRefresh(() -> read(() -> playlists.get(id)));
     }
 
     public List<HistoryEntry> history() {
@@ -277,7 +294,7 @@ public class CatalogRepository {
     }
 
     public byte[] icdJson(String id) {
-        return read(() -> icdJson.get(id));
+        return orRefresh(() -> read(() -> icdJson.get(id)));
     }
 
     public TimeFixProfile profile(String categoryId) {
@@ -328,7 +345,7 @@ public class CatalogRepository {
     }
 
     public Event event(String id) {
-        return read(() -> events.get(id));
+        return orRefresh(() -> read(() -> events.get(id)));
     }
 
     public List<TagJob> tagJobs() {
@@ -336,7 +353,7 @@ public class CatalogRepository {
     }
 
     public TagJob tagJob(String id) {
-        return read(() -> tagJobs.get(id));
+        return orRefresh(() -> read(() -> tagJobs.get(id)));
     }
 
     // ---------------------------------------------------------------- writes

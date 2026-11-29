@@ -2,15 +2,18 @@ package com.pcapplayer.web;
 
 import com.pcapplayer.autotag.archive.ArchiveService;
 import com.pcapplayer.autotag.job.TagJobService;
+import com.pcapplayer.cluster.ClusterNode;
 import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.persistence.BlobStore;
 import com.pcapplayer.persistence.FileCache;
 import com.pcapplayer.playback.ReplayEngine;
+import com.pcapplayer.playback.SessionControl;
 import com.pcapplayer.recordManagement.service.CatalogService;
 import com.pcapplayer.uploadHandling.UploadService;
 import com.pcapplayer.web.live.LiveHub;
 import com.pcapplayer.web.routes.AutoTagRoutes;
 import com.pcapplayer.web.routes.CatalogRoutes;
+import com.pcapplayer.web.routes.ClusterRoutes;
 import com.pcapplayer.web.routes.EventRoutes;
 import com.pcapplayer.web.routes.HealthRoutes;
 import com.pcapplayer.web.routes.IcdRoutes;
@@ -34,9 +37,13 @@ public class ApiServer {
 
     private static final long JSON_BODY_LIMIT = 16L * 1024 * 1024;
 
+    /**
+     * @param sessions running replays of every pod
+     * @param cluster  this pod in a cluster, or null with one pod (then there are no internal routes)
+     */
     public record Services(CatalogService catalog, UploadService uploads, FileCache cache,
                            ReplayEngine engine, LiveHub hub, BlobStore store, BooleanSupplier ready,
-                           TagJobService tagJobs, ArchiveService archive) {
+                           TagJobService tagJobs, ArchiveService archive, SessionControl sessions, ClusterNode cluster) {
     }
 
     private ApiServer() {
@@ -60,7 +67,11 @@ public class ApiServer {
         IcdRoutes.mount(router, http, services.catalog().icds(), services.catalog().timeFix());
         EventRoutes.mount(router, http, services.catalog().events());
         AutoTagRoutes.mount(router, http, services.catalog().tagRules(), services.tagJobs(), services.archive());
-        ReplayRoutes.mount(router, http, services.engine());
+        ReplayRoutes.mount(router, http, services.engine(), services.sessions());
+
+        if (services.cluster() != null) {
+            ClusterRoutes.mount(router, http, services.engine(), services.cluster(), services.uploads(), services.tagJobs());
+        }
         router.route("/api/*").handler(context -> Http.json(context, Http.NOT_FOUND, Map.of("code", "NOT_FOUND", "message", "No such endpoint")));
 
         // Built frontend from the classpath (webroot/); unknown paths fall back to index.html (client-side routing).

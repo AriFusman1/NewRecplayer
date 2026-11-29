@@ -2,6 +2,7 @@ package com.pcapplayer.web.routes;
 
 import com.pcapplayer.common.Strings;
 import com.pcapplayer.playback.ReplayEngine;
+import com.pcapplayer.playback.SessionControl;
 import com.pcapplayer.playback.model.ItemRequest;
 import com.pcapplayer.playback.model.Target;
 import com.pcapplayer.web.Http;
@@ -49,8 +50,9 @@ public final class ReplayRoutes {
         return items == null ? List.of() : items.stream().map(ItemBody::toRequest).toList();
     }
 
-    public static void mount(Router router, Http http, ReplayEngine engine) {
-        router.get("/api/sessions").handler(context -> http.blocking(context, engine::views));
+    /** @param sessions running replays of every pod (with one pod, the engine's) */
+    public static void mount(Router router, Http http, ReplayEngine engine, SessionControl sessions) {
+        router.get("/api/sessions").handler(context -> http.blocking(context, sessions::views));
 
         router.post("/api/sessions").handler(context -> http.blockingCreated(context, () -> {
             StartBody body = Http.body(context, StartBody.class);
@@ -63,16 +65,16 @@ public final class ReplayRoutes {
             return engine.startGroup(toRequests(body.items()), body.startedBy(), speedOf(body.speed()));
         }));
         router.post("/api/sessions/:id/stop").handler(context -> http.blockingVoid(context, () ->
-                engine.stop(context.pathParam("id"), Http.body(context, StopBody.class).by())));
+                sessions.stop(context.pathParam("id"), Http.body(context, StopBody.class).by())));
 
         router.post("/api/sessions/:id/seek").handler(context -> http.blockingVoid(context, () -> {
             SeekBody body = Http.body(context, SeekBody.class);
-            engine.seek(context.pathParam("id"), body.positionUs(), body.by());
+            sessions.seek(context.pathParam("id"), body.positionUs(), body.by());
         }));
 
         router.put("/api/sessions/:id/upcoming").handler(context -> http.blocking(context, () -> {
             UpcomingBody body = Http.body(context, UpcomingBody.class);
-            return engine.updateUpcoming(context.pathParam("id"), body.currentSleepAfterMs(), toRequests(body.items()));
+            return sessions.updateUpcoming(context.pathParam("id"), body.currentSleepAfterMs(), toRequests(body.items()));
         }));
     }
 }

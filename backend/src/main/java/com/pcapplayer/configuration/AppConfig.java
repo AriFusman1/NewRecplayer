@@ -5,7 +5,7 @@ import com.pcapplayer.common.Secrets;
 /** Typed view of application.yml (kebab-case keys). */
 public record AppConfig(Server server, Storage storage, S3 s3, String workDir, Cache cache, Upload upload,
                         Replay replay, Extraction extraction, History history, HistogramCfg histogram,
-                        ArchiveS3 archiveS3, AutoTag autoTag, Events events, Database database) {
+                        ArchiveS3 archiveS3, AutoTag autoTag, Events events, Database database, Cluster cluster) {
 
     public record Server(String host, int port) {
     }
@@ -25,6 +25,15 @@ public record AppConfig(Server server, Storage storage, S3 s3, String workDir, C
     }
 
     public record Cache(long maxBytes) {
+    }
+
+    /**
+     * Several pods (needs {@link Database}). Each pod registers with the address the others reach it at.
+     *
+     * @param podId            unique per pod; empty = the host name and port
+     * @param advertiseAddress host the other pods call this one at; empty = env POD_IP, else this host's address
+     */
+    public record Cluster(String podId, String advertiseAddress) {
     }
 
     /**

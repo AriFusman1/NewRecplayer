@@ -119,7 +119,7 @@ class PostgresCatalogTest {
         CatalogRepository b = pod();
 
         a.putCategory(new Category("c1", "Radar", EConnectionMode.UDP_SERVER, 1, null));
-        assertNull(b.category("c1"), "not before a refresh");
+        assertTrue(b.categories().isEmpty(), "a list shows what this pod has applied so far");
         assertEquals(1, b.refresh());
         assertEquals("Radar", b.category("c1").name());
         assertEquals(0, b.refresh(), "nothing new");
@@ -128,6 +128,17 @@ class PostgresCatalogTest {
         b.refresh();
         assertNull(b.category("c1"));
         assertEquals(0, a.refresh(), "a pod's own writes are not applied twice");
+    }
+
+    @Test
+    void somethingJustCreatedOnAnotherPodIsFoundById() throws IOException {
+        CatalogRepository a = pod();
+        CatalogRepository b = pod();
+
+        a.putCategory(new Category("c1", "Radar", EConnectionMode.UDP_SERVER, 1, null));
+
+        assertEquals("Radar", b.category("c1").name(), "a miss looks in the database before saying it does not exist");
+        assertNull(b.category("nope"));
     }
 
     @Test

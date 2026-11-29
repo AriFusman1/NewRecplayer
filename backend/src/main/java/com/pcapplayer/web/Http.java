@@ -27,7 +27,7 @@ public class Http {
 
     private final Vertx vertx;
 
-    Http(Vertx vertx) {
+    public Http(Vertx vertx) {
         this.vertx = vertx;
     }
 

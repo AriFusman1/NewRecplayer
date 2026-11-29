@@ -82,6 +82,9 @@ public class ReplayEngine {
     /** The global limit; a slot is taken when a replay starts and given back in {@link #finished}. */
     private final ActiveReplays activeReplays;
 
+    /** Shares slots and targets with other pods. */
+    private final ReplayCoordination coordination;
+
     /** Fires group connect timeouts. */
     private final ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "replay-group-timeouts");
@@ -108,11 +111,22 @@ public class ReplayEngine {
     }
 
     ReplayEngine(ScriptSource source, ReplayListener listener, Settings settings, ThreadFactory replayThreads) {
+        this(source, listener, settings, replayThreads, ReplayCoordination.NONE);
+    }
+
+    /** @param coordination shares the replay limit and the targets with other pods ({@link ReplayCoordination#NONE} for one pod) */
+    public ReplayEngine(ScriptSource source, ReplayListener listener, Settings settings, ReplayCoordination coordination) {
+        this(source, listener, settings, Thread::new, coordination);
+    }
+
+    ReplayEngine(ScriptSource source, ReplayListener listener, Settings settings, ThreadFactory replayThreads,
+                 ReplayCoordination coordination) {
         this.source = source;
         this.listener = listener;
         this.settings = settings;
         this.replayThreads = replayThreads;
-        this.activeReplays = new ActiveReplays(settings.maxActiveReplays());
+        this.coordination = coordination;
+        this.activeReplays = new ActiveReplays(settings.maxActiveReplays(), coordination);
         NetWarmup.run();
     }
 
@@ -248,7 +262,7 @@ public class ReplayEngine {
         }, timeoutMs, TimeUnit.MILLISECONDS);
     }
 
-    /** Replays running now (all users), including those waiting for a connection. */
+    /** Replays running now (all users, all pods), including those waiting for a connection. */
     public int activeReplays() {
         return activeReplays.active();
     }
@@ -291,6 +305,7 @@ public class ReplayEngine {
             sessions.remove(session.id);
             session.releasePreAcquired();
             locks.values().removeIf(holder -> holder == session);
+            coordination.releaseSession(session.id);
             activeReplays.release(1);
             changed();
             throw new ReplayFailure("START_FAILED", ReplayFailure.reason(e), "Could not start the replay thread: " + e);
@@ -331,6 +346,11 @@ public class ReplayEngine {
 
     public boolean anyRunning() {
         return !sessions.isEmpty();
+    }
+
+    /** True when the session runs on this pod (with several pods, others run elsewhere). */
+    public boolean runsHere(String sessionId) {
+        return sessions.containsKey(sessionId);
     }
 
     /** Stops every running replay. */
@@ -400,6 +420,7 @@ public class ReplayEngine {
     String acquire(EConnectionMode mode, Target target, ReplaySession owner) {
         String key = lockKey(mode, target);
         // atomic check-and-reserve; throwing leaves the map unchanged
+        ReplaySession before = locks.get(key);
         locks.compute(key, (reserved, holder) -> {
             if (holder != null && holder != owner) {
                 throw new ReplayFailure("TARGET_BUSY", Map.of("target", target.describe(mode), "by", holder.startedBy),
@@ -407,11 +428,20 @@ public class ReplayEngine {
             }
             return owner;
         });
+
+        try {
+            coordination.acquireTarget(key, owner.id, owner.startedBy); // a replay on another pod may hold it
+        } catch (RuntimeException e) {
+            if (before != owner) locks.remove(key, owner);
+            throw e;
+        }
         return key;
     }
 
     void release(String key, ReplaySession owner) {
-        if (key != null) locks.remove(key, owner);
+        if (key == null) return;
+        locks.remove(key, owner);
+        coordination.releaseTarget(key, owner.id);
     }
 
     private static String lockKey(EConnectionMode mode, Target target) {
@@ -450,6 +480,7 @@ public class ReplayEngine {
     void finished(ReplaySession session) {
         sessions.remove(session.id);
         locks.values().removeIf(holder -> holder == session);
+        coordination.releaseSession(session.id);
         activeReplays.release(1);
         changed();
     }

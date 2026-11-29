@@ -24,6 +24,12 @@ database:
   password: ""
   pool-size: 10
 
+# Several pods (needs database.url). Pods find each other through the database; each one tells the
+# others where to reach it. On OpenShift, pass the pod's IP with the downward API (env POD_IP).
+cluster:
+  pod-id: ""               # empty = host name and port
+  advertise-address: ""    # empty = env POD_IP, else this host's address
+
 s3:
   # Empty endpoint = AWS. For MinIO / S3-compatible servers set e.g. http://minio:9000
   endpoint: ""

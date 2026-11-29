@@ -1,7 +1,7 @@
 package com.pcapplayer.web.live;
 
 import com.pcapplayer.common.Json;
-import com.pcapplayer.playback.ReplayEngine;
+import com.pcapplayer.playback.SessionControl;
 import com.pcapplayer.playback.model.HistoryEntry;
 import com.pcapplayer.playback.model.ReplayListener;
 import io.vertx.core.Vertx;
@@ -31,17 +31,18 @@ public class LiveHub implements ReplayListener {
     private final Set<ServerWebSocket> sockets = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean dirty = new AtomicBoolean();
     private final Consumer<HistoryEntry> historySink;
-    private final AtomicReference<ReplayEngine> engine = new AtomicReference<>();
+    private final AtomicReference<SessionControl> sessions = new AtomicReference<>();
 
     public LiveHub(Consumer<HistoryEntry> historySink) {
         this.historySink = historySink;
     }
 
-    public void start(Vertx vertx, ReplayEngine engine) {
-        this.engine.set(engine);
+    /** @param sessions running replays of every pod (with one pod, the engine's) */
+    public void start(Vertx vertx, SessionControl sessions) {
+        this.sessions.set(sessions);
 
         vertx.setPeriodic(TICK_MS, id -> {
-            if (dirty.getAndSet(false) || engine.anyRunning()) pushSessions();
+            if (dirty.getAndSet(false) || sessions.anyRunningHere()) pushSessions();
         });
     }
 
@@ -50,7 +51,7 @@ public class LiveHub implements ReplayListener {
         socket.closeHandler(ignored -> sockets.remove(socket));
         socket.exceptionHandler(e -> sockets.remove(socket));
         socket.textMessageHandler(message -> { /* clients only listen */ });
-        if (engine.get() != null) socket.writeTextMessage(sessionsMessage());
+        if (sessions.get() != null) socket.writeTextMessage(sessionsMessage());
     }
 
     public void catalogChanged() {
@@ -63,9 +64,8 @@ public class LiveHub implements ReplayListener {
     }
 
     private String sessionsMessage() {
-        ReplayEngine replays = engine.get();
-        return Json.string(Map.of("type", "sessions", "sessions", replays.views(),
-                "active", replays.activeReplays(), "max", replays.maxActiveReplays()));
+        SessionControl replays = sessions.get();
+        return Json.string(Map.of("type", "sessions", "sessions", replays.views(), "active", replays.active(), "max", replays.max()));
     }
 
     private void broadcast(String text) {

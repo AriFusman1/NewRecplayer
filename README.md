@@ -482,7 +482,18 @@ docker run -p 8080:8080 -v "$PWD/config/application.yml:/app/config/application.
     - name: config
       secret: { secretName: pcap-player-config }
   ```
-- **Run exactly one replica.** Running replays live in that pod's memory.
+- **Replicas:** one replica needs nothing more. **Several replicas need the PostgreSQL catalog**
+  (`database.url`, see [Several pods](#several-pods)); without it, run exactly one, since the catalog
+  and running replays then live in that pod's memory. Give each pod its IP so the others can reach it:
+
+  ```yaml
+  env:
+    - name: POD_IP
+      valueFrom: { fieldRef: { fieldPath: status.podIP } }
+  ```
+
+  The pods call each other on port 8080 (`/internal/...`, guarded by a secret they share through the
+  database), so a NetworkPolicy must allow pod-to-pod traffic on 8080. No sticky sessions are needed.
 - **Probes:** liveness `GET /health/live`. Readiness `GET /health/ready`: metadata loaded and the
   bucket reachable. On startup the app retries loading metadata every 5 s until S3 answers.
 - **User:** runs as any non-root UID in group 0. `/app` and `/tmp/pcap-player` are group-0
@@ -492,6 +503,35 @@ docker run -p 8080:8080 -v "$PWD/config/application.yml:/app/config/application.
   (Service/NodePort or pod networking).
 - **No capture privileges** are needed: files are only read, never captured live.
 - **Resources**: see below.
+
+### Several pods
+
+With `database.url` set, the catalog lives in PostgreSQL and any number of pods can share it (the
+captures stay in S3). What each part does:
+
+| Part | With several pods |
+|---|---|
+| Catalog | In `catalog_documents` (one row per document, the same JSON as before). Every pod keeps it in memory; a write anywhere reaches the others within milliseconds (`NOTIFY`, plus a poll every 2 s and a full check every minute). Rules such as unique names hold across pods (advisory lock). A lookup by id that misses checks the database first, so something created through one pod can be used through another at once. |
+| Replay limit | `replay.max-active-replays` counts the replays of all pods (`replay_slots`). |
+| Targets | One host:port (or listen port) is used by one replay in the whole cluster (`replay_targets`); `TARGET_BUSY` names the user. |
+| Now Playing | Every pod shows every pod's replays (`live_sessions`, refreshed twice a second). Stop, jump and editing a playlist reach the pod that runs the replay. A replay stays on the pod that started it. |
+| Uploads | A file stays on the pod that received it; saving it through another pod streams it from the first. |
+| Auto tagging, event scans | A job runs on the pod that created it; uploads, Start and Cancel reaching another pod are sent there. Everyone sees its progress. |
+| History | One shared list; entries from all pods are kept. |
+| A pod dies | Its heartbeat stops; after 30 s its slots, targets, live replays and uploads stop counting and are cleaned up, and its unfinished jobs become *Failed: interrupted*. |
+
+Moving an existing installation: set `database.url` and start; the first start with an empty database
+copies the catalog from the bucket (the JSON objects stay where they are). To try it locally, start
+`docker-compose.minio.yml` and `docker-compose.postgres.yml`, then two instances with
+`CONFIG_FILE=config/application.cluster.yml` and different `SERVER_PORT` and `WORK_DIR`.
+
+| Key | Env | Default | |
+|---|---|---|---|
+| database.url | DATABASE_URL | *(empty)* | JDBC URL, e.g. `jdbc:postgresql://db:5432/pcapplayer`; empty = catalog in the bucket, one pod |
+| database.username / password | DATABASE_USERNAME / DATABASE_PASSWORD | | |
+| database.pool-size | DATABASE_POOL_SIZE | 10 | connections per pod |
+| cluster.pod-id | CLUSTER_POD_ID | host name:port | unique per pod |
+| cluster.advertise-address | CLUSTER_ADVERTISE_ADDRESS | env `POD_IP`, else this host | where the other pods reach this one (the port is `server.port`) |
 
 ### Resources and behavior under load
 
@@ -605,7 +645,8 @@ backend/                          Maven project; all versions pinned in pom.xml 
                            CatalogService (entry point),
                            CatalogSupport (shared lock and helpers)
       model/               the stored data: Record, Category, Tag, PcapFile, SavedPlaylist, RecordStats, TaggingStats, Event
-      repository/          CatalogRepository: all metadata in memory, written through to storage;
+      repository/          CatalogRepository: all metadata in memory, written through a DocumentStore
+                           (BlobDocumentStore: JSON objects in the bucket; or PostgreSQL);
                            TaggingIndex (records by matched rule and message count, for the list filters)
     uploadHandling/        UploadService: uploads in progress (hash and scan)
     playback/              the engine: ReplayEngine (sessions, target locks), ReplaySession (one thread
@@ -616,6 +657,11 @@ backend/                          Maven project; all versions pinned in pom.xml 
     persistence/           BlobStore (the storage interface), FileCache (local copies of pcap files)
       s3/                  S3BlobStore: AWS S3 and S3-compatible servers; S3Clients (shared with the archive)
       filesystem/          FileSystemBlobStore: a local folder (local use)
+      postgres/            the optional PostgreSQL catalog: PostgresDocumentStore, PostgresChangeListener (other
+                           pods' writes), CatalogImport (from the bucket, once), PostgresDatabase (pool, Flyway)
+    cluster/               several pods: ClusterNode (pods, heartbeat, clean-up), ClusterReplayCoordination
+                           (limit, targets), ClusterSessions (Now Playing, actions sent to the right pod),
+                           ClusterUploads, ClusterJobs, ClusterForwarder (internal calls)
     errorHandling/         ApiException: the app's error type ({code, message, params} with an HTTP status)
     common/                Json, Strings, Secrets (masking)
   src/test/java/           unit tests (JUnit 5), in the same packages as the code they test
