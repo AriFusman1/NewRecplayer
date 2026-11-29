@@ -833,4 +833,8 @@ export const he: Record<MessageKey, string> = {
   'err.EMPTY_BATCH': 'אין מה לנגן.',
   'err.INVALID_BATCH_SIZE': 'מנה מכילה 1 עד {max} הקלטות.',
   'err.BATCH_NOT_FOUND': 'הניגון במנות הזה כבר לא קיים.',
+  'nav.data': 'נתונים',
+  'nav.settings': 'הגדרות',
+  'player.moreFilters': 'סינונים נוספים',
+  'player.moreFiltersActive': 'סינונים נוספים ({n} פעילים)',
 };

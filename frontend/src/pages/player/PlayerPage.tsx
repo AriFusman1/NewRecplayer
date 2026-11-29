@@ -155,6 +155,12 @@ export function PlayerPage() {
   }, [catalog.records, query, categoryId, mode, tagIds, fromUs, toUs, categoryById, statIds, onlyRecord, event, icdFilter,
     trackFilterOn, trackCounts, minTracksN, maxTracksN]);
 
+  /** Filters folded under "More filters" that are set: the fold says how many, and opens by itself when some are. */
+  const moreActive = [icdFilter, trackFilterOn, mode, from || to, rule, opcode].filter(Boolean).length;
+  const [showMore, setShowMore] = useState(moreActive > 0);
+  useEffect(() => {
+    if (moreActive > 0) setShowMore(true);
+  }, [moreActive > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = query || categoryId || mode || tagIds.length || from || to || rule || opcode || onlyRecord || event || icdFilter
     || trackFilterOn;
   const clear = () => {
@@ -219,57 +225,65 @@ export function PlayerPage() {
             {catalog.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
           </select>
           {catalog.events.length > 0 && <EventPicker events={catalog.events} value={eventId} onChange={setEventId} />}
-          <select className="select" value={icdFilter} onChange={(e) => setIcdFilter(e.target.value)} aria-label={t('player.icd')}>
-            <option value="">{t('player.anyIcd')}</option>
-            {icds.map((icd) => <option key={icd.id} value={icd.id}>{icd.name}</option>)}
-            <option value={NO_ICD}>{t('player.noIcd')}</option>
-          </select>
-          {tracksCountable && (
-            <div className="row track-filter" style={{ gap: 6 }} title={t('player.tracksHint')}>
-              <span className="range-label"><Icon name="layers" size={15} />{t('player.tracks')}</span>
-              <input className="input" type="number" min={0} style={{ width: 80 }} placeholder={t('player.atLeast')} value={minTracks}
-                aria-label={t('player.minTracks')} onChange={(e) => setMinTracks(e.target.value)} />
-              <span className="muted" aria-hidden="true">–</span>
-              <input className="input" type="number" min={0} style={{ width: 80 }} placeholder={t('player.atMost')} value={maxTracks}
-                aria-label={t('player.maxTracks')} onChange={(e) => setMaxTracks(e.target.value)} />
-              {countingTracks && <span className="small muted">{t('player.countingTracks')}</span>}
-            </div>
-          )}
-          <select className="select" value={mode} onChange={(e) => setMode(e.target.value as Mode | '')}>
-            <option value="">{t('player.allModes')}</option>
-            {MODES.map((modeOption) => <option key={modeOption} value={modeOption}>{t(`mode.${modeOption}`)}</option>)}
-          </select>
-          <div className="range-filter" title={t('player.rangeHint')}>
-            <span className="range-label"><Icon name="calendar" size={15} />{t('player.recordedTime')}</span>
-            <DateTimeField value={from} invalid={Number.isNaN(fromUs) || reversed} placeholder={t('player.from')} onChange={setFrom}
-              dayTime="start" maxDay={readDateTime(to)} />
-            <span className="muted" aria-hidden="true">–</span>
-            <DateTimeField value={to} invalid={Number.isNaN(toUs) || reversed} placeholder={t('player.to')} onChange={setTo}
-              dayTime="end" minDay={readDateTime(from)} />
-          </div>
-          {ruleNames.length > 0 && (
-            <select className="select" value={rule} onChange={(e) => setRule(e.target.value)} aria-label={t('player.matchedRule')}>
-              <option value="">{t('player.anyRule')}</option>
-              {ruleNames.map((name) => <option key={name} value={name}>{name}</option>)}
-            </select>
-          )}
-          {tree && (
-            <div className="row" style={{ gap: 6 }} title={t('player.countHint')}>
-              <select className="select" value={opcode} onChange={(e) => setOpcode(e.target.value)} aria-label={t('player.messageType')}>
-                <option value="">{t('player.anyMessage')}</option>
-                {tree.messages.map((message) => <option key={message.opcode} value={message.opcode}>{message.name}</option>)}
-              </select>
-              {opcode && (
-                <>
-                  <span className="muted">≥</span>
-                  <input className="input" type="number" min={1} style={{ width: 90 }} value={minCount} aria-label={t('rule.minCount')}
-                    onChange={(e) => setMinCount(e.target.value)} />
-                </>
-              )}
-            </div>
-          )}
+          <button className={`btn ghost more-filters-toggle${moreActive > 0 ? ' active' : ''}`} aria-expanded={showMore}
+            onClick={() => setShowMore(!showMore)}>
+            <Icon name="filter" size={14} />{moreActive > 0 ? t('player.moreFiltersActive', { n: moreActive }) : t('player.moreFilters')}
+          </button>
           <button className="btn ghost" disabled={!filtered} onClick={clear}>{t('player.clear')}</button>
         </div>
+        {showMore && (
+          <div className="filters more-filters">
+              <select className="select" value={icdFilter} onChange={(e) => setIcdFilter(e.target.value)} aria-label={t('player.icd')}>
+                <option value="">{t('player.anyIcd')}</option>
+                {icds.map((icd) => <option key={icd.id} value={icd.id}>{icd.name}</option>)}
+                <option value={NO_ICD}>{t('player.noIcd')}</option>
+              </select>
+              {tracksCountable && (
+                <div className="row track-filter" style={{ gap: 6 }} title={t('player.tracksHint')}>
+                  <span className="range-label"><Icon name="layers" size={15} />{t('player.tracks')}</span>
+                  <input className="input" type="number" min={0} style={{ width: 80 }} placeholder={t('player.atLeast')} value={minTracks}
+                    aria-label={t('player.minTracks')} onChange={(e) => setMinTracks(e.target.value)} />
+                  <span className="muted" aria-hidden="true">–</span>
+                  <input className="input" type="number" min={0} style={{ width: 80 }} placeholder={t('player.atMost')} value={maxTracks}
+                    aria-label={t('player.maxTracks')} onChange={(e) => setMaxTracks(e.target.value)} />
+                  {countingTracks && <span className="small muted">{t('player.countingTracks')}</span>}
+                </div>
+              )}
+              <select className="select" value={mode} onChange={(e) => setMode(e.target.value as Mode | '')}>
+                <option value="">{t('player.allModes')}</option>
+                {MODES.map((modeOption) => <option key={modeOption} value={modeOption}>{t(`mode.${modeOption}`)}</option>)}
+              </select>
+              <div className="range-filter" title={t('player.rangeHint')}>
+                <span className="range-label"><Icon name="calendar" size={15} />{t('player.recordedTime')}</span>
+                <DateTimeField value={from} invalid={Number.isNaN(fromUs) || reversed} placeholder={t('player.from')} onChange={setFrom}
+                  dayTime="start" maxDay={readDateTime(to)} />
+                <span className="muted" aria-hidden="true">–</span>
+                <DateTimeField value={to} invalid={Number.isNaN(toUs) || reversed} placeholder={t('player.to')} onChange={setTo}
+                  dayTime="end" minDay={readDateTime(from)} />
+              </div>
+              {ruleNames.length > 0 && (
+                <select className="select" value={rule} onChange={(e) => setRule(e.target.value)} aria-label={t('player.matchedRule')}>
+                  <option value="">{t('player.anyRule')}</option>
+                  {ruleNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              )}
+              {tree && (
+                <div className="row" style={{ gap: 6 }} title={t('player.countHint')}>
+                  <select className="select" value={opcode} onChange={(e) => setOpcode(e.target.value)} aria-label={t('player.messageType')}>
+                    <option value="">{t('player.anyMessage')}</option>
+                    {tree.messages.map((message) => <option key={message.opcode} value={message.opcode}>{message.name}</option>)}
+                  </select>
+                  {opcode && (
+                    <>
+                      <span className="muted">≥</span>
+                      <input className="input" type="number" min={1} style={{ width: 90 }} value={minCount} aria-label={t('rule.minCount')}
+                        onChange={(e) => setMinCount(e.target.value)} />
+                    </>
+                  )}
+                </div>
+              )}
+          </div>
+        )}
         {reversed && <p className="filter-error">{t('player.rangeReversed')}</p>}
         {event && (
           <div className="event-bar">

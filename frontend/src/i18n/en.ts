@@ -831,6 +831,10 @@ export const en = {
   'err.EMPTY_BATCH': 'Nothing to play.',
   'err.INVALID_BATCH_SIZE': 'A batch holds 1 to {max} records.',
   'err.BATCH_NOT_FOUND': 'This batch run is gone.',
+  'nav.data': 'Data',
+  'nav.settings': 'Settings',
+  'player.moreFilters': 'More filters',
+  'player.moreFiltersActive': 'More filters ({n} active)',
 } as const;
 
 export type MessageKey = keyof typeof en;
