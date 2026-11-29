@@ -173,39 +173,6 @@ export interface BusiestWindow {
   totalTracks: number;
 }
 
-/** A batch run: records played as "Play together" groups of up to batchSize, one group after another. */
-export interface BatchRun {
-  id: string;
-  name: string;
-  startedBy: string;
-  startedAtMs: number;
-  endedAtMs: number | null;
-  status: 'RUNNING' | 'DONE' | 'STOPPED';
-  batchSize: number;
-  speed: number;
-  currentBatch: number;
-  batchCount: number;
-  /** While a batch waits to start: ACTIVE_LIMIT or TARGET_BUSY. */
-  waitingFor: string | null;
-  stoppedBy: string | null;
-  items: {
-    index: number;
-    batch: number;
-    recordId: string;
-    recordName: string;
-    host: string | null;
-    port: number;
-    sessionId: string | null;
-    status: 'PENDING' | 'PLAYING' | 'COMPLETED' | 'FAILED' | 'STOPPED' | 'SKIPPED';
-    failureCode: string | null;
-    failureParams: Record<string, unknown> | null;
-    messagesSent: number;
-    totalMessages: number;
-  }[];
-  summary: { total: number; pending: number; playing: number; completed: number; failed: number; stopped: number; skipped: number };
-  pod: string | null;
-}
-
 export interface EventSuggestion {
   fromUs: number;
   toUs: number;
@@ -399,6 +366,8 @@ export interface HistoryEntry {
   failureParams: Record<string, unknown> | null;
   /** `name` is the saved playlist's name; null for an unsaved draft (and runs from before names were recorded). */
   playlist: { sessionId: string; index: number; total: number; name?: string | null } | null;
+  /** The session that played it; null in entries from before it was recorded. */
+  sessionId?: string | null;
   /** How fast it played; null in entries from before speeds existed (they played as recorded). */
   speed?: number | null;
 }

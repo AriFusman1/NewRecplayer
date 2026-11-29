@@ -47,7 +47,7 @@ cd frontend && npm run dev
   Skill checker tests: `python3 -m unittest discover -s skills/icd-from-annotations/tests`.
   A change to the annotation-style format touches the loader (`icd/loading/annotationJson`), the converter,
   the skill (SKILL.md, reference, `check_icd.py`) and the examples together.
-- Scripted runs: `tools/pcap_play.py` (stdlib only) plays records / an event / a tag through `POST /api/batches`
+- Scripted runs: `tools/pcap_play.py` (stdlib only) plays records / an event / a tag through `POST /api/sessions/group`
   and waits; its tests: `python3 -m unittest discover -s tools/tests`.
 - Load check: `python3 tools/load_test.py --base URL --pid SERVER_PID` plays 10 mixed replays at once
   and reports arrival timing, HTTP latency and server CPU (see README, Resources and behavior under load).

@@ -13,7 +13,6 @@ import java.util.List;
 /** Start / stop / edit running sessions (a single replay is a one-item session). */
 public final class ReplayRoutes {
 
-    /** One record and where to play it. */
     record ItemBody(String recordId, String host, int port, long sleepAfterMs) {
         ItemRequest toRequest() {
             return new ItemRequest(recordId, new Target(Strings.blankToNull(host), port), sleepAfterMs);

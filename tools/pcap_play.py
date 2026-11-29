@@ -3,7 +3,7 @@
 
 Usage examples (stdlib only, Python 3.8+):
   python3 tools/pcap_play.py --base http://pcap-player:8090 --event "Launch 2026-11-03"
-  python3 tools/pcap_play.py --tag regression --category Radar --batch-size 5 --speed 5
+  python3 tools/pcap_play.py --tag regression --category Radar --speed 5
   python3 tools/pcap_play.py --record "north radar" --record "south radar" --host 10.0.0.7 --port 6000
   python3 tools/pcap_play.py --event Launch --dry-run          # print the plan, play nothing
 
@@ -22,16 +22,16 @@ Where each record plays, first match wins:
   takes the port. Records without a target stop the run before it starts (exit code 2).
 
 How:
-  --batch-size N  records per batch (default: the server's replay limit); batches play one after another
-  --spread-ports  records of one batch that share a target get the next free ports
+  The records start together ("Play together"; one record is a plain Play), so there must be a free slot for
+  each of them (the server's replay limit, 10 by default) and each needs its own target.
   --speed X       1 = as recorded (default), up to 100
-  --name, --by    the run's name and who started it (shown in Now Playing and History)
-  --no-wait       start and print the run, do not wait
-  --timeout S     stop the run after S seconds (exit code 1)
+  --by NAME       who started it (shown in Now Playing and History)
+  --no-wait       start and print the replays, do not wait
+  --timeout S     stop the replays after S seconds (exit code 1)
 
-Output: a JSON summary on stdout (run id, status, counts, and per record its target, status, failure code
-and messages sent). Exit code 0 when every record completed, 1 when any failed, was stopped or skipped,
-2 for a bad request (unknown record, no target, server error).
+Output: a JSON summary on stdout (counts, and per record its target, result, failure code and messages
+sent, from History). Exit code 0 when every record completed, 1 when any failed or was stopped, 2 for a
+bad request (unknown record, no target, not enough free slots, server error).
 """
 import argparse
 import json
@@ -42,6 +42,8 @@ import urllib.parse
 import urllib.request
 
 POLL_SECONDS = 1.0
+#: after the replays end, how long to wait for their History entries
+HISTORY_WAIT_SECONDS = 15
 
 
 class PlayError(Exception):
@@ -132,22 +134,27 @@ def plan(records, catalog, icds, event=None, host=None, port=None, override=Fals
     return items
 
 
-def summarize(run):
-    """The JSON printed at the end."""
-    return {
-        'id': run['id'], 'name': run['name'], 'status': run['status'], 'summary': run['summary'],
-        'batchSize': run['batchSize'], 'batchCount': run['batchCount'], 'speed': run['speed'],
-        'records': [{
-            'record': item['recordName'], 'batch': item['batch'] + 1,
+def summarize(items, entries, status):
+    """The JSON printed at the end: one row per record, its result from History (PENDING when not there yet)."""
+    by_session = {entry.get('sessionId'): entry for entry in entries}
+    records, counts = [], {'total': len(items), 'completed': 0, 'failed': 0, 'stopped': 0, 'pending': 0}
+    for item in items:
+        entry = by_session.get(item.get('sessionId'))
+        result = entry['result'] if entry else 'PENDING'
+        counts[result.lower()] = counts.get(result.lower(), 0) + 1
+        records.append({
+            'record': item['name'],
             'target': ('%s:%s' % (item['host'], item['port'])) if item['host'] else ':%s' % item['port'],
-            'status': item['status'], 'failureCode': item['failureCode'],
-            'messagesSent': item['messagesSent'], 'totalMessages': item['totalMessages'],
-        } for item in run['items']],
-    }
+            'sessionId': item.get('sessionId'), 'result': result,
+            'failureCode': entry.get('failureCode') if entry else None,
+            'messagesSent': entry.get('messagesSent', 0) if entry else 0,
+            'totalMessages': entry.get('totalMessages', 0) if entry else 0,
+        })
+    return {'status': status, 'summary': counts, 'records': records}
 
 
-def exit_code(run):
-    return 0 if run['summary']['completed'] == run['summary']['total'] else 1
+def exit_code(summary):
+    return 0 if summary['summary']['completed'] == summary['summary']['total'] else 1
 
 
 # ----------------------------------------------------------------------------- main
@@ -163,10 +170,7 @@ def parse(argv):
     parser.add_argument('--host')
     parser.add_argument('--port', type=int)
     parser.add_argument('--override', action='store_true')
-    parser.add_argument('--batch-size', type=int)
-    parser.add_argument('--spread-ports', action='store_true')
     parser.add_argument('--speed', type=float, default=1.0)
-    parser.add_argument('--name')
     parser.add_argument('--by', default='pcap_play')
     parser.add_argument('--no-wait', action='store_true')
     parser.add_argument('--timeout', type=float)
@@ -189,31 +193,51 @@ def run(args, out=sys.stdout, sleep=time.sleep, now=time.monotonic):
         out.write('\n')
         return 0
     body = {'items': [{key: item[key] for key in ('recordId', 'host', 'port', 'sleepAfterMs')} for item in items],
-            'spreadPorts': args.spread_ports, 'name': args.name or (event['name'] if event else 'pcap_play'),
             'startedBy': args.by, 'speed': args.speed}
-    if args.batch_size:
-        body['batchSize'] = args.batch_size
-    started = call(args.base, 'POST', '/api/batches', body)
-    path = '/api/batches/' + urllib.parse.quote(started['id'])
+    if len(items) == 1:
+        views = [call(args.base, 'POST', '/api/sessions', dict(body, playlist=False))]
+    else:
+        views = call(args.base, 'POST', '/api/sessions/group', body)
+    for item, view in zip(items, views):
+        item['sessionId'] = view['id']
+    ids = {item['sessionId'] for item in items}
     if args.no_wait:
-        json.dump(summarize(started), out, indent=2)
-        out.write('\n')
+        dump(summarize(items, [], 'RUNNING'), out)
         return 0
     deadline = None if args.timeout is None else now() + args.timeout
-    current = started
+    status = 'DONE'
+
+    def stop(by):
+        for session_id in ids:
+            try:
+                call(args.base, 'POST', '/api/sessions/%s/stop' % urllib.parse.quote(session_id), {'by': by})
+            except PlayError:
+                pass  # it ended meanwhile
+
     try:
-        while current['status'] == 'RUNNING':
+        while ids & {view['id'] for view in call(args.base, 'GET', '/api/sessions')}:
             if deadline is not None and now() >= deadline:
-                call(args.base, 'POST', path + '/stop', {'by': args.by + ' (timeout)'})
-                deadline = None
+                stop(args.by + ' (timeout)')
+                status, deadline = 'STOPPED', None
             sleep(POLL_SECONDS)
-            current = call(args.base, 'GET', path)
     except KeyboardInterrupt:
-        call(args.base, 'POST', path + '/stop', {'by': args.by + ' (interrupted)'})
-        current = call(args.base, 'GET', path)
-    json.dump(summarize(current), out, indent=2)
+        stop(args.by + ' (interrupted)')
+        status = 'STOPPED'
+    entries = []
+    history_deadline = now() + HISTORY_WAIT_SECONDS
+    while True:
+        entries = [entry for entry in call(args.base, 'GET', '/api/history') if entry.get('sessionId') in ids]
+        if len(entries) >= len(ids) or now() >= history_deadline:
+            break
+        sleep(POLL_SECONDS)
+    summary = summarize(items, entries, status)
+    dump(summary, out)
+    return exit_code(summary)
+
+
+def dump(value, out):
+    json.dump(value, out, indent=2)
     out.write('\n')
-    return exit_code(current)
 
 
 def main(argv=None):

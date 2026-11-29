@@ -4,7 +4,6 @@ import com.pcapplayer.autotag.job.TagJobService;
 import com.pcapplayer.cluster.ClusterForwarder;
 import com.pcapplayer.cluster.ClusterNode;
 import com.pcapplayer.errorHandling.ApiException;
-import com.pcapplayer.playback.BatchService;
 import com.pcapplayer.playback.ReplayEngine;
 import com.pcapplayer.uploadHandling.UploadService;
 import com.pcapplayer.web.Http;
@@ -39,8 +38,7 @@ public final class ClusterRoutes {
     private ClusterRoutes() {
     }
 
-    public static void mount(Router router, Http http, ReplayEngine engine, ClusterNode node, UploadService uploads, TagJobService jobs,
-                             BatchService batches) {
+    public static void mount(Router router, Http http, ReplayEngine engine, ClusterNode node, UploadService uploads, TagJobService jobs) {
         router.route("/internal/*").handler(context -> {
             if (secretMatches(context, node)) context.next();
             else Http.error(context, new ApiException(403, "FORBIDDEN", Map.of(), "Internal calls only"));
@@ -55,7 +53,6 @@ public final class ClusterRoutes {
         router.route("/internal/*").handler(BodyHandler.create(false).setBodyLimit(BODY_LIMIT));
         router.post("/internal/tag-jobs/:id/start").handler(context -> http.blocking(context, () -> jobs.start(context.pathParam("id"))));
         router.post("/internal/tag-jobs/:id/cancel").handler(context -> http.blocking(context, () -> jobs.cancel(context.pathParam("id"))));
-        BatchRoutes.mountInternal(router, http, batches);
         router.post("/internal/sessions/:id/stop").handler(context -> http.blockingVoid(context, () ->
                 engine.stop(context.pathParam("id"), Http.body(context, StopBody.class).by())));
         router.post("/internal/sessions/:id/seek").handler(context -> http.blockingVoid(context, () -> {

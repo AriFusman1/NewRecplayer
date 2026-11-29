@@ -106,7 +106,6 @@ public class ClusterNode {
             execute(connection, "delete from replay_targets where pod = ?", podId);
             execute(connection, "delete from live_sessions where pod = ?", podId);
             execute(connection, "delete from uploads where pod = ?", podId);
-            execute(connection, "delete from batch_runs where pod = ?", podId);
             execute(connection, "delete from pods where id = ?", podId);
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Could not leave the cluster cleanly", e);
@@ -129,7 +128,6 @@ public class ClusterNode {
             execute(connection, "delete from replay_targets where not " + ALIVE);
             execute(connection, "delete from live_sessions where not " + ALIVE);
             execute(connection, "delete from uploads where not " + ALIVE);
-            execute(connection, "delete from batch_runs where not " + ALIVE);
             execute(connection, "delete from pods where heartbeat < now() - interval '1 day'");
         } catch (SQLException e) {
             LOG.log(Level.WARNING, "Cluster clean-up failed", e);

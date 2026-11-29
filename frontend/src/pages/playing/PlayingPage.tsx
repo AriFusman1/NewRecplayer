@@ -1,6 +1,5 @@
 import { Link } from 'react-router-dom';
 import { Icon } from '../../components/common/Icon';
-import { BatchRuns } from '../../components/playback/BatchRuns';
 import { NowPlayingList } from '../../components/playback/NowPlaying';
 import { useI18n } from '../../i18n';
 import { useLive } from '../../state/live';
@@ -25,7 +24,6 @@ export function PlayingPage() {
           </span>
         )}
       </div>
-      <BatchRuns />
       {sessions.length === 0 ? (
         <div className="empty">
           <Icon name="layers" size={28} />

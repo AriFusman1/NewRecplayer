@@ -1,9 +1,5 @@
 package com.pcapplayer;
 
-import com.pcapplayer.recordManagement.model.Record;
-import com.pcapplayer.cluster.ClusterBatches;
-import com.pcapplayer.playback.BatchSharing;
-import com.pcapplayer.playback.BatchService;
 import com.pcapplayer.autotag.archive.ArchiveService;
 import com.pcapplayer.autotag.archive.S3ArchiveStore;
 import com.pcapplayer.autotag.job.JobCluster;
@@ -115,25 +111,20 @@ public final class Main {
                         TimeUnit.MINUTES.toMicros(Math.max(0, config.events().archiveMarginMinutes()))),
                 Clock.systemUTC(), cluster == null ? JobCluster.NONE : new ClusterJobs(cluster, new ClusterForwarder(cluster)));
         if (cluster != null) uploads.share(new ClusterUploads(cluster));
-        BatchService batches = new BatchService(engine, recordId -> {
-            Record record = repo.record(recordId);
-            return record == null ? null : record.name();
-        }, cluster == null ? BatchSharing.NONE : new ClusterBatches(cluster, new ClusterForwarder(cluster)), BatchService.Settings.defaults(),
-                Clock.systemUTC());
 
         Vertx vertx = Vertx.vertx(new VertxOptions()
                 .setMaxWorkerExecuteTime(MAX_WORKER_EXECUTE_MINUTES).setMaxWorkerExecuteTimeUnit(TimeUnit.MINUTES));
         hub.start(vertx, sessions);
         AtomicBoolean ready = new AtomicBoolean();
         startHttp(vertx, config, new ApiServer.Services(catalog, uploads, cache, engine, hub, store, ready::get,
-                tagJobs, archive, sessions, cluster, batches));
+                tagJobs, archive, sessions, cluster));
         schedulePurge(vertx, uploads, tagJobs);
         loadMetadata(vertx, repo, catalog, ready, tagJobs, postgres == null ? () -> { } : () -> {
             CatalogImport.importIfEmpty(postgres, new BlobDocumentStore(store));
             // other pods' writes reach this pod's memory and its viewers
             new PostgresChangeListener(dataSource, postgres, () -> refreshCatalog(repo, hub)).start();
         });
-        registerShutdownHook(vertx, engine, batches, cluster);
+        registerShutdownHook(vertx, engine, cluster);
     }
 
     private static BlobStore createBlobStore(AppConfig config) throws IOException {
@@ -241,9 +232,8 @@ public final class Main {
         });
     }
 
-    private static void registerShutdownHook(Vertx vertx, ReplayEngine engine, BatchService batches, ClusterNode cluster) {
+    private static void registerShutdownHook(Vertx vertx, ReplayEngine engine, ClusterNode cluster) {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            batches.shutdown("server shutdown"); // no next batch starts while the replays stop
             if (!engine.shutdown("server shutdown", SHUTDOWN_GRACE_MS)) {
                 LOG.warning("Some replays had not ended " + SHUTDOWN_GRACE_MS + " ms after being stopped");
             }

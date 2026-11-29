@@ -1,5 +1,5 @@
 import type { ItemRequest, Mode } from '../api/types';
-import { MS_PER_SECOND } from './time.js';
+import { MS_PER_SECOND } from './time';
 
 /** Port suggested for a new target. */
 export const DEFAULT_PORT = 5000;

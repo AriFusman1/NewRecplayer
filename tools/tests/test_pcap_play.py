@@ -82,22 +82,12 @@ class PlanTest(unittest.TestCase):
             pcap_play.plan(pcap_play.select_records(CATALOG, ['Gate', 'North']), CATALOG, ICDS)
 
 
-def batch(status, statuses):
-    items = [{'index': i, 'batch': i // 2, 'recordId': 'r%d' % i, 'recordName': 'rec%d' % i, 'host': '10.0.0.1', 'port': 6000 + i,
-              'sessionId': 's%d' % i, 'status': s, 'failureCode': 'TARGET_UNREACHABLE' if s == 'FAILED' else None,
-              'failureParams': None, 'messagesSent': 3, 'totalMessages': 3} for i, s in enumerate(statuses)]
-    summary = {key: sum(1 for s in statuses if s == key.upper()) for key in ('pending', 'playing', 'completed', 'failed', 'stopped', 'skipped')}
-    summary['total'] = len(statuses)
-    return {'id': 'b1', 'name': 'Launch', 'status': status, 'summary': summary, 'batchSize': 2, 'batchCount': 1, 'speed': 1.0,
-            'items': items}
-
-
 class FakeServer(BaseHTTPRequestHandler):
-    """Answers like the PCAP Player: the run plays for two polls, then ends as `final`."""
+    """Answers like the PCAP Player: the replays run for two polls, then their History entries end as `results`."""
 
     posted = []
     polls = 0
-    final = None
+    results = []
 
     def log_message(self, *args):
         pass
@@ -115,17 +105,24 @@ class FakeServer(BaseHTTPRequestHandler):
             self.answer(CATALOG)
         elif self.path == '/api/icds':
             self.answer(ICDS)
-        elif self.path == '/api/batches/b1':
+        elif self.path == '/api/sessions':
             FakeServer.polls += 1
-            self.answer(batch('RUNNING', ['PLAYING', 'PLAYING']) if FakeServer.polls < 2 else FakeServer.final)
+            self.answer([{'id': 's0'}, {'id': 's1'}, {'id': 'someone-else'}] if FakeServer.polls < 2 else [{'id': 'someone-else'}])
+        elif self.path == '/api/history':
+            self.answer([{'sessionId': 's%d' % i, 'result': result, 'failureCode': 'TARGET_UNREACHABLE' if result == 'FAILED' else None,
+                          'messagesSent': 3, 'totalMessages': 3} for i, result in enumerate(FakeServer.results)]
+                        + [{'sessionId': 'old', 'result': 'FAILED'}])
         else:
             self.answer({'code': 'NOT_FOUND', 'message': 'No such endpoint'}, 404)
 
     def do_POST(self):
         length = int(self.headers.get('content-length', 0))
-        FakeServer.posted.append((self.path, json.loads(self.rfile.read(length) or b'null')))
-        if self.path == '/api/batches':
-            self.answer(batch('RUNNING', ['PENDING', 'PENDING']), 201)
+        body = json.loads(self.rfile.read(length) or b'null')
+        FakeServer.posted.append((self.path, body))
+        if self.path == '/api/sessions/group':
+            self.answer([{'id': 's%d' % i} for i in range(len(body['items']))], 201)
+        elif self.path == '/api/sessions':
+            self.answer({'id': 's0'}, 201)
         else:
             self.answer(None, 204)
 
@@ -147,37 +144,46 @@ class RunTest(unittest.TestCase):
         code = pcap_play.run(pcap_play.parse(['--base', self.base] + list(argv)), out=out, sleep=lambda seconds: None)
         return code, json.loads(out.getvalue())
 
-    def test_a_run_that_completes_exits_0(self):
-        FakeServer.final = batch('DONE', ['COMPLETED', 'COMPLETED'])
+    def test_records_play_together_and_completing_exits_0(self):
+        FakeServer.results = ['COMPLETED', 'COMPLETED']
 
-        code, summary = self.play('--event', 'launch', '--host', '127.0.0.1', '--port', '5000', '--batch-size', '2', '--speed', '5')
+        code, summary = self.play('--event', 'launch', '--host', '127.0.0.1', '--port', '5000', '--speed', '5')
 
         self.assertEqual(0, code)
         self.assertEqual('DONE', summary['status'])
-        self.assertEqual(['10.0.0.1:6000', '10.0.0.1:6001'], [record['target'] for record in summary['records']])
+        self.assertEqual({'total': 2, 'completed': 2, 'failed': 0, 'stopped': 0, 'pending': 0}, summary['summary'])
+        self.assertEqual([':5000', '10.0.0.9:7100'], [record['target'] for record in summary['records']])
         path, body = FakeServer.posted[0]
-        self.assertEqual('/api/batches', path)
-        self.assertEqual(2, body['batchSize'])
+        self.assertEqual('/api/sessions/group', path)
         self.assertEqual(5.0, body['speed'])
-        self.assertEqual('Launch', body['name'])
         self.assertEqual([{'recordId': 'r3', 'host': None, 'port': 5000, 'sleepAfterMs': 0},
                           {'recordId': 'r1', 'host': '10.0.0.9', 'port': 7100, 'sleepAfterMs': 0}], body['items'])
 
+    def test_one_record_is_a_plain_play(self):
+        FakeServer.results = ['COMPLETED']
+
+        code, _ = self.play('--record', 'North')
+
+        self.assertEqual(0, code)
+        self.assertEqual('/api/sessions', FakeServer.posted[0][0])
+        self.assertFalse(FakeServer.posted[0][1]['playlist'])
+
     def test_a_failed_record_exits_1(self):
-        FakeServer.final = batch('DONE', ['COMPLETED', 'FAILED'])
+        FakeServer.results = ['COMPLETED', 'FAILED']
 
         code, summary = self.play('--category', 'Radar')
 
         self.assertEqual(1, code)
         self.assertEqual('TARGET_UNREACHABLE', summary['records'][1]['failureCode'])
 
-    def test_a_timeout_stops_the_run(self):
-        FakeServer.final = batch('STOPPED', ['STOPPED', 'SKIPPED'])
+    def test_a_timeout_stops_the_replays(self):
+        FakeServer.results = ['STOPPED', 'STOPPED']
 
-        code, _ = self.play('--category', 'Radar', '--timeout', '0')
+        code, summary = self.play('--category', 'Radar', '--timeout', '0')
 
         self.assertEqual(1, code)
-        self.assertEqual('/api/batches/b1/stop', FakeServer.posted[1][0])
+        self.assertEqual('STOPPED', summary['status'])
+        self.assertEqual({'/api/sessions/s0/stop', '/api/sessions/s1/stop'}, {path for path, _ in FakeServer.posted[1:]})
 
     def test_dry_run_and_no_wait(self):
         code, plan = self.play('--tag', 'regression', '--dry-run')
@@ -186,13 +192,12 @@ class RunTest(unittest.TestCase):
                          plan['records'])
         self.assertEqual([], FakeServer.posted, 'nothing played')
 
-        code, started = self.play('--tag', 'regression', '--no-wait')
+        code, started = self.play('--category', 'Radar', '--no-wait')
         self.assertEqual(0, code)
         self.assertEqual('RUNNING', started['status'])
         self.assertEqual(0, FakeServer.polls)
 
     def test_server_errors_exit_2(self):
-        out = io.StringIO()
         sys_stderr, sys.stderr = sys.stderr, io.StringIO()
         try:
             code = pcap_play.main(['--base', self.base, '--record', 'nobody'])
@@ -201,7 +206,6 @@ class RunTest(unittest.TestCase):
             sys.stderr = sys_stderr
         self.assertEqual(2, code)
         self.assertIn("no record named 'nobody'", error['error'])
-        self.assertEqual('', out.getvalue())
 
 
 if __name__ == '__main__':

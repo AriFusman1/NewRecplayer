@@ -311,7 +311,7 @@ public class ReplaySession implements Runnable {
             version++;
             return items.size();
         });
-        engine.itemFinished(historyEntry(item, index, total, started, outcome));
+        engine.listener().itemFinished(historyEntry(item, index, total, started, outcome));
     }
 
     /** Takes the target, prepares the script and plays it; always releases the target and transport. */
