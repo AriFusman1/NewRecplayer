@@ -163,7 +163,6 @@ td.ltr, th.ltr { display: table-cell; }
 .nav-popup-item:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
 .nav-popup-item.active { background: var(--accent-soft); color: var(--text); }
 .nav-popup-item.active svg { color: var(--accent); }
-.nav-dot.inline { position: static; }
 
 /* ---------------------------------------------------------------- controls */
 

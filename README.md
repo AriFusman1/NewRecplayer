@@ -254,8 +254,8 @@ through to the backend on port 8080.
 
 ## Using it
 
-The bar at the bottom has **Player**, **Now playing** and **Events**, and two menus that open upward:
-**Data** (Upload, Auto tagging, History) and **Settings** (ICDs, Categories & Tags). A menu shows the page
+The bar at the bottom has **Player**, **Now playing**, **Upload** and **Events**, and two menus that open upward:
+**Data** (Auto tagging, History) and **Settings** (ICDs, Categories & Tags). A menu shows the page
 open from it. On the Player, search, category and event are always shown; the other filters (ICD, tracks,
 connection mode, recorded time, matched rule, message count) fold under **More filters**, which says how
 many of them are set and opens by itself when one is.

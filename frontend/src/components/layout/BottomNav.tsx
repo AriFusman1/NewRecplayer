@@ -24,10 +24,10 @@ const UPLOAD = '/upload';
 const ITEMS: (Page | Menu)[] = [
   { to: '/', icon: 'player', label: 'nav.player' },
   { to: PLAYING_PATH, icon: 'layers', label: 'nav.playing' },
+  { to: UPLOAD, icon: 'upload', label: 'nav.upload' },
   { to: '/events', icon: 'bolt', label: 'nav.events' },
   {
-    icon: 'upload', label: 'nav.data', pages: [
-      { to: UPLOAD, icon: 'upload', label: 'nav.upload' },
+    icon: 'filter', label: 'nav.data', pages: [
       { to: '/autotag', icon: 'filter', label: 'nav.autotag' },
       { to: '/history', icon: 'history', label: 'nav.history' },
     ],
@@ -52,25 +52,27 @@ export function BottomNav() {
     <nav className="bottom-nav">
       {ITEMS.map((item) => ('to' in item ? (
         <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
-          <span className="nav-icon"><Icon name={item.icon} size={19} /></span>
+          <span className="nav-icon">
+            <Icon name={item.icon} size={19} />
+            {item.to === UPLOAD && busy && <span className="nav-dot" title={t('upload.inProgress')} />}
+          </span>
           <span>{t(item.label)}</span>
         </NavLink>
       ) : (
-        <NavMenu key={item.label} menu={item} uploadBusy={busy} />
+        <NavMenu key={item.label} menu={item} />
       )))}
     </nav>
   );
 }
 
 /** A bar button that opens its pages above it; it looks active while one of its pages is shown. */
-function NavMenu({ menu, uploadBusy }: { menu: Menu; uploadBusy: boolean }) {
+function NavMenu({ menu }: { menu: Menu }) {
   const { t } = useI18n();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const current = menu.pages.find((page) => onPage(pathname, page.to));
-  const showDot = uploadBusy && menu.pages.some((page) => page.to === UPLOAD);
 
   useEffect(() => setOpen(false), [pathname]);
 
@@ -80,7 +82,6 @@ function NavMenu({ menu, uploadBusy }: { menu: Menu; uploadBusy: boolean }) {
         onClick={() => setOpen(!open)}>
         <span className="nav-icon">
           <Icon name={current?.icon ?? menu.icon} size={19} />
-          {showDot && <span className="nav-dot" title={t('upload.inProgress')} />}
         </span>
         <span>{current ? `${t(menu.label)}: ${t(current.label)}` : t(menu.label)}</span>
       </button>
@@ -92,7 +93,6 @@ function NavMenu({ menu, uploadBusy }: { menu: Menu; uploadBusy: boolean }) {
                 onClick={() => navigate(page.to)}>
                 <Icon name={page.icon} size={16} />
                 <span className="grow">{t(page.label)}</span>
-                {page.to === UPLOAD && uploadBusy && <span className="nav-dot inline" title={t('upload.inProgress')} />}
               </button>
             ))}
           </div>
