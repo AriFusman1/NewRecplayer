@@ -59,6 +59,7 @@ public class CatalogService {
     private final EventService events;
     private final TrackCountService tracks;
     private final RelevantPartsService relevantParts;
+    private final EventSuggestionService suggestions;
 
     public CatalogService(CatalogRepository repo, UploadService uploads, FileCache cache, CachingExtractor extractor,
                           IcdRegistry builtInIcds, int maxBins, Clock clock, Runnable onChange) {
@@ -81,6 +82,7 @@ public class CatalogService {
         this.events = new EventService(support, decoding, icds, maxEventRecords);
         this.tracks = new TrackCountService(support, decoding, icds);
         this.relevantParts = new RelevantPartsService(support, records, icds);
+        this.suggestions = new EventSuggestionService(support, decoding, icds);
     }
 
     public RecordService records() {
@@ -125,6 +127,10 @@ public class CatalogService {
 
     public RelevantPartsService relevantParts() {
         return relevantParts;
+    }
+
+    public EventSuggestionService suggestions() {
+        return suggestions;
     }
 
     public Catalog catalog() {

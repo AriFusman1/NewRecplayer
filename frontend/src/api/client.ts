@@ -2,7 +2,7 @@ import type {
   Catalog, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
   Session, Tag, UploadResult, IcdSummary, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
   DecodeReport, TagRule, TagRulesView, TagJob, TagJobSummary, CreateTagJob, ArchiveFolder, ArchivePreview,
-  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, CreateEvent, PcapEvent,
+  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, EventSuggestions, CreateEvent, PcapEvent,
 } from './types';
 
 /** An error answer from the backend: `code` is translated by the UI. */
@@ -197,6 +197,9 @@ export const api = {
 
   /** Catalog records overlapping the range, each judged relevant or not with its ICD's keep-alive types. */
   searchEvent: (fromUs: number, toUs: number) => call<EventSearchResult>('POST', '/api/events/search', { fromUs, toUs }),
+  /** Moments when at least `minRecords` records have relevant data together, not yet saved as events. */
+  suggestEvents: (minRecords: number, gapSeconds: number, marginSeconds: number) =>
+    call<EventSuggestions>('POST', '/api/events/suggestions', { minRecords, gapSeconds, marginSeconds }),
   createEvent: (body: CreateEvent) => call<PcapEvent>('POST', '/api/events', body),
   updateEvent: (id: string, body: { name?: string; description?: string; recordIds?: string[] }) =>
     call<PcapEvent>('PUT', `/api/events/${id}`, body),

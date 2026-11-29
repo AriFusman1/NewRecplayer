@@ -42,6 +42,22 @@ Open **Events** in the bottom bar.
    under its own purpose, not with the auto-tagging runs.
 4. **Name** the event (unique, ignoring case), optionally describe it, and **Save event**.
 
+## Suggested events
+
+**Events → Suggested events → Find suggestions** lists moments when at least N records (default 2) have relevant
+data together, that are not saved as an event yet:
+
+1. Each record with an ICD (its own or its category's) is split into its relevant parts: relevant messages (not
+   keep-alives of the ICD) closer than the gap (default 30 s) form one part, with a margin (default 5 s) on each side.
+   Records without an ICD are left out (the summary counts them).
+2. A sweep over all parts finds where at least N different records overlap. A suggestion runs from the moment the
+   N-th record joins until fewer than N remain, and lists every record that had relevant data in it.
+3. A suggestion is left out when an event overlapping it already holds all its records.
+
+The parts are stored with each record (`relevance` on the record) and found again only when the record's ICD, the
+ICD's keep-alive types, the record's range or the gap and margin change, so only the first search decodes every
+record. **Use** fills the builder above with the moment (to the second), a name and the suggested records ticked.
+
 ## Using an event
 
 - Every record of an event shows the event as a chip. Click it to filter the Player by that event.
@@ -126,6 +142,7 @@ Environment variables: `EVENTS_MAX_RECORDS`, `EVENTS_ARCHIVE_MARGIN_MINUTES`.
 | Endpoint | |
 |---|---|
 | `POST /api/events/search` | `{fromUs, toUs}` → overlapping records with relevance, ICD (detected or not), counts per type |
+| `POST /api/events/suggestions` | `{minRecords?, gapSeconds?, marginSeconds?, fromUs?, toUs?}` → `{suggestions: [{fromUs, toUs, records}], recordsChecked, withoutIcd, unreadable, truncated}` |
 | `POST /api/events` | `{name, description, fromUs, toUs, recordIds, assignIcds: {recordId: icdId}, createdBy}` |
 | `PUT` / `DELETE /api/events/{id}` | rename, describe, change records (`{name?, description?, recordIds?}`) / delete |
 | `PUT /api/events/{id}/targets` | `{targets: {recordId: {host, port}}}`: where the records were played |

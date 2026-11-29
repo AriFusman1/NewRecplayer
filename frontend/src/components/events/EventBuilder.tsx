@@ -25,7 +25,15 @@ const RELEVANCE_LOOK: Record<EventSearchRow['relevance'], string> = {
  * is not one of its ICD's keep-alive types), optionally archive files of that time scanned and saved as records,
  * then the ticked records are saved together under a name.
  */
-export function EventBuilder({ archiveConfigured, onSaved }: { archiveConfigured: boolean; onSaved: () => void }) {
+/** A moment to build the event from (a suggestion): its range and the records to tick. A new `key` applies it again. */
+export interface EventPreset {
+  key: number;
+  fromUs: number;
+  toUs: number;
+  recordIds: string[];
+}
+
+export function EventBuilder({ archiveConfigured, onSaved, preset }: { archiveConfigured: boolean; onSaved: () => void; preset?: EventPreset | null }) {
   const { t, dir } = useI18n();
   const { catalog } = useCatalog();
   const { nickname } = useNickname();
@@ -53,14 +61,27 @@ export function EventBuilder({ archiveConfigured, onSaved }: { archiveConfigured
   const scanning = scan !== null && (scan.status === 'PENDING' || scan.status === 'RUNNING');
   const categoryName = (id: string) => catalog.categories.find((category) => category.id === id)?.name ?? '';
 
-  const search = async (fromValue: number, toValue: number) => {
+  /** @param tick the records to tick; default: the relevant ones */
+  const search = async (fromValue: number, toValue: number, tick?: string[]) => {
     const found = await api.searchEvent(fromValue, toValue);
     setResult(found);
     // relevant records are ticked, and the ICDs detected for them are kept
     const relevant = found.rows.filter((row) => row.relevance === 'RELEVANT');
-    setTicked(relevant.map((row) => row.recordId));
+    setTicked(tick ? found.rows.filter((row) => tick.includes(row.recordId)).map((row) => row.recordId) : relevant.map((row) => row.recordId));
     setKeepIcd(relevant.filter((row) => row.icdDetected).map((row) => row.recordId));
   };
+
+  // a suggestion fills the range (to the second) and the name, and ticks its records
+  useEffect(() => {
+    if (!preset) return;
+    const fromText = formatUs(preset.fromUs);
+    const toText = formatUs(preset.toUs);
+    setFrom(fromText);
+    setTo(toText);
+    setName((current) => current.trim() ? current : t('sug.defaultName', { time: fromText }));
+    void runRef.current(() => search(parseBoundUs(fromText, false)!, parseBoundUs(toText, true)!, preset.recordIds));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset?.key]);
   const find = () => {
     if (!rangeOk) return;
     void run(() => search(fromUs!, toUs!));

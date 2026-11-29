@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
-import type { PcapEvent } from '../../api/types';
+import type { EventSuggestion, PcapEvent } from '../../api/types';
 import { EditEventDialog } from '../../components/events/EditEventDialog';
-import { EventBuilder } from '../../components/events/EventBuilder';
+import { EventBuilder, type EventPreset } from '../../components/events/EventBuilder';
+import { EventSuggestions } from '../../components/events/EventSuggestions';
 import { Icon } from '../../components/common/Icon';
 import { Confirm } from '../../components/common/Modal';
 import { useI18n } from '../../i18n';
@@ -22,11 +23,18 @@ export function EventsPage() {
   const [archiveConfigured, setArchiveConfigured] = useState(false);
   const [deleting, setDeleting] = useState<PcapEvent | null>(null);
   const [editing, setEditing] = useState<PcapEvent | null>(null);
+  const [preset, setPreset] = useState<EventPreset | null>(null);
+  const builderRef = useRef<HTMLDivElement>(null);
   const events = [...catalog.events].sort((a, b) => b.fromUs - a.fromUs);
 
   useEffect(() => {
     void run(async () => setArchiveConfigured((await api.autoTagCapabilities()).archiveConfigured));
   }, [run]);
+
+  const useSuggestion = (suggestion: EventSuggestion) => {
+    setPreset({ key: Date.now(), fromUs: suggestion.fromUs, toUs: suggestion.toUs, recordIds: suggestion.records.map((record) => record.recordId) });
+    builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const remove = async () => {
     if (!deleting) return;
@@ -43,7 +51,10 @@ export function EventsPage() {
         </div>
       </div>
       <div className="stack-lg">
-        <EventBuilder archiveConfigured={archiveConfigured} onSaved={() => undefined} />
+        <div ref={builderRef}>
+          <EventBuilder archiveConfigured={archiveConfigured} onSaved={() => undefined} preset={preset} />
+        </div>
+        <EventSuggestions onUse={useSuggestion} />
         <section className="card">
           <div className="card-title"><h2>{t('ev.list')}</h2><span className="badge neutral">{events.length}</span></div>
           <div className="list">

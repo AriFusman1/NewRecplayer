@@ -153,6 +153,21 @@ export interface EventSearchRow {
   counts: TypeCount[];
 }
 
+/** A moment when several records have relevant data together, proposed as an event. */
+export interface EventSuggestion {
+  fromUs: number;
+  toUs: number;
+  records: { recordId: string; recordName: string; categoryId: string; relevantCount: number }[];
+}
+
+export interface EventSuggestions {
+  suggestions: EventSuggestion[];
+  recordsChecked: number;
+  withoutIcd: number;
+  unreadable: number;
+  truncated: boolean;
+}
+
 export interface EventSearchResult {
   fromUs: number;
   toUs: number;

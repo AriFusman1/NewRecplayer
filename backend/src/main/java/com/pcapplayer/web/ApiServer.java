@@ -65,7 +65,7 @@ public class ApiServer {
         });
         CatalogRoutes.mount(router, http, services.catalog(), services.cache());
         IcdRoutes.mount(router, http, services.catalog().icds(), services.catalog().timeFix());
-        EventRoutes.mount(router, http, services.catalog().events());
+        EventRoutes.mount(router, http, services.catalog().events(), services.catalog().suggestions());
         AutoTagRoutes.mount(router, http, services.catalog().tagRules(), services.tagJobs(), services.archive());
         ReplayRoutes.mount(router, http, services.engine(), services.sessions());
 

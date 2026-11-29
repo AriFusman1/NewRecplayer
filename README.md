@@ -951,7 +951,7 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `GET /api/archive/browse?prefix=`, `POST /api/archive/preview` | browse the archive S3 / count the files (and bytes) a selection holds |
 | `GET` / `POST /api/tag-jobs`, `GET /api/tag-jobs/{id}?status=` | auto-tagging runs: list (`?purpose=EVENT_SCAN` for event scans), create (`422 TAGJOB_TOO_MANY_FILES` above the limit; `purpose: "EVENT_SCAN"` with `eventFromUs`/`eventToUs` for an event's archive scan), one run with its per-file results |
 | `POST /api/tag-jobs/{id}/files/{index}` (raw body), `POST /api/tag-jobs/{id}/start`, `POST /api/tag-jobs/{id}/cancel` | upload a local file of an `UPLOADING` run, queue it once uploaded, cancel |
-| `POST /api/events/search`, `POST /api/events`, `PUT` / `DELETE /api/events/{id}` | events: records overlapping a range with their relevance, save, edit, delete (see [docs/events.md](docs/events.md)) |
+| `POST /api/events/search`, `POST /api/events/suggestions`, `POST /api/events`, `PUT` / `DELETE /api/events/{id}` | events: records overlapping a range with their relevance, suggested events, save, edit, delete (see [docs/events.md](docs/events.md)) |
 | `GET` / `PUT /api/icds/{id}/settings` | an ICD's `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
 | `POST /api/relevant-parts` | `{draft: {uploadId or fileId, categoryId, ports, ip, startUs, endUs}, icdId?, gapSeconds?, marginSeconds?, minSeconds?}` → the parts with relevant data |
 | `GET /api/records/track-counts` | record id → distinct tracks (values of the ICD's track ID field), cached per record |

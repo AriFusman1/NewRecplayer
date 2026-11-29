@@ -2,12 +2,13 @@ package com.pcapplayer.web.routes;
 
 import com.pcapplayer.recordManagement.model.EventTarget;
 import com.pcapplayer.recordManagement.service.EventService;
+import com.pcapplayer.recordManagement.service.EventSuggestionService;
 import com.pcapplayer.web.Http;
 import io.vertx.ext.web.Router;
 
 import java.util.Map;
 
-/** Events: searching a time range for relevant records, and the saved events. */
+/** Events: searching a time range for relevant records, suggestions, and the saved events. */
 public final class EventRoutes {
 
     /** Record id → where it was played. */
@@ -17,9 +18,11 @@ public final class EventRoutes {
     private EventRoutes() {
     }
 
-    public static void mount(Router router, Http http, EventService events) {
+    public static void mount(Router router, Http http, EventService events, EventSuggestionService suggestions) {
         router.post("/api/events/search").handler(context -> http.blocking(context, () ->
                 events.search(Http.body(context, EventService.SearchRequest.class))));
+        router.post("/api/events/suggestions").handler(context -> http.blocking(context, () ->
+                suggestions.suggest(Http.body(context, EventSuggestionService.SuggestRequest.class))));
         router.post("/api/events").handler(context -> http.blockingCreated(context, () ->
                 events.create(Http.body(context, EventService.CreateRequest.class))));
         router.put("/api/events/:id").handler(context -> http.blocking(context, () ->

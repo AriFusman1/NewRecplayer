@@ -775,6 +775,18 @@ export const en = {
   'at.relevantPartsOnly': 'Save relevant parts only',
   'at.relevantPartsOnlyHelp': 'Each matched file becomes one record per part with relevant data (not keep-alives), instead of one record of the whole file.',
   'err.NO_ICD_FITS': 'No ICD decodes this recording.',
+  'sug.title': 'Suggested events',
+  'sug.help': 'Moments when several records have relevant data together (messages that are not keep-alives of their ICD), not yet saved as an event. Records without an ICD are left out. The first search splits every record; later ones reuse what was found.',
+  'sug.minRecords': 'At least records',
+  'sug.find': 'Find suggestions',
+  'sug.summary': '{n} suggestions from {checked} records',
+  'sug.withoutIcd': '{n} records without an ICD left out',
+  'sug.unreadable': '{n} records could not be read',
+  'sug.truncated': 'only the newest 200 are listed',
+  'sug.none': 'No moment with enough records together.',
+  'sug.use': 'Use',
+  'sug.defaultName': 'Event {time}',
+  'err.INVALID_MIN_RECORDS': 'An event needs at least 2 records.',
 } as const;
 
 export type MessageKey = keyof typeof en;
