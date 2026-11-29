@@ -754,4 +754,10 @@ export const he: Record<MessageKey, string> = {
   'err.INVALID_SPEED': 'המהירות צריכה להיות בין {min} ל-{max}.',
   'tf.appliesTo': 'חל על כל הקלטה שההודעות שלה לפי ה-ICD הזה',
   'icds.timeFix': 'תיקון זמנים',
+  'together.fromEvent': 'היעד מהניגון הקודם של האירוע',
+  'ev.editTitle': 'עריכת האירוע [{name}]',
+  'ev.removeRecord': 'הסרה מהאירוע (ההקלטה נשארת)',
+  'ev.noRecordsLeft': 'לא נשארו הקלטות: הוסיפו, או מחקו את האירוע.',
+  'ev.addFromRange': 'הוספת הקלטות מזמן האירוע',
+  'ev.nothingToAdd': 'אין הקלטה נוספת שחופפת לזמן האירוע.',
 };

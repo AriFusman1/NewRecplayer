@@ -328,7 +328,7 @@ export function PlayerPage() {
       )}
 
       {playEvent && (
-        <PlayTogetherDialog records={eventPlayable} onClose={() => setPlayEvent(false)} onStarted={() => setPlayEvent(false)} />
+        <PlayTogetherDialog records={eventPlayable} event={event ?? undefined} onClose={() => setPlayEvent(false)} onStarted={() => setPlayEvent(false)} />
       )}
       {playTogether && (
         <PlayTogetherDialog records={selected.map((id) => recordById.get(id)!)} onClose={() => setPlayTogether(false)} onStarted={stopSelecting} />

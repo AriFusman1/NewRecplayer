@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
-import type { ItemRequest, Mode, PcapRecord } from '../../api/types';
+import type { ItemRequest, Mode, PcapEvent, PcapRecord } from '../../api/types';
 import { useI18n } from '../../i18n';
 import { useCatalog } from '../../state/catalog';
 import { useFeedback } from '../../state/feedback';
@@ -27,14 +27,18 @@ interface Entry {
   touched: boolean;
   /** The target came from the record's ICD settings. */
   fromIcd: boolean;
+  /** The target is where the record was last played as part of the event. */
+  fromEvent: boolean;
 }
 
 /**
  * Asks for a target per record (the same fields as the single Play dialog), then starts them all
  * at once. The server starts all of them or none. Each row starts at its ICD's default target when the ICD has one.
  */
-export function PlayTogetherDialog({ records, onClose, onStarted }: {
+export function PlayTogetherDialog({ records, onClose, onStarted, event }: {
   records: PcapRecord[]; onClose: () => void; onStarted: () => void;
+  /** Playing an event: rows start at its saved targets, and the targets used are saved back to it. */
+  event?: PcapEvent;
 }) {
   const { t, tc } = useI18n();
   const { categoryById } = useCatalog();
@@ -45,15 +49,18 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
   const { icds } = useIcds();
   /** One speed for all of them, so they stay together; as recorded unless chosen otherwise. */
   const [speed, setSpeed] = useState(1);
-  const [entries, setEntries] = useState<Entry[]>(() => records.flatMap((record) => {
+  const [entries, setEntries] = useState<Entry[]>(() => records.flatMap((record): Entry[] => {
     const mode = categoryById.get(record.categoryId)?.mode;
-    return mode ? [{ record, mode, ...suggestTarget(record.id, mode), touched: false, fromIcd: false }] : [];
+    if (!mode) return [];
+    const saved = event?.targets[record.id];
+    return saved ? [{ record, mode, host: mode === 'TCP_CLIENT' ? null : saved.host, port: saved.port, touched: false, fromIcd: false, fromEvent: true }]
+      : [{ record, mode, ...suggestTarget(record.id, mode), touched: false, fromIcd: false, fromEvent: false }];
   }));
 
   // each row starts at its ICD's default target (the ICDs load after the dialog opens); rows the user edited stay
   useEffect(() => {
     setEntries((list) => list.map((entry) => {
-      if (entry.touched) return entry;
+      if (entry.touched || entry.fromEvent) return entry; // the event's saved target wins over the ICD default
       const icdDefault = icdDefaultTarget(entry.record, entry.mode, categoryById, icds);
       return icdDefault ? { ...entry, ...icdDefault, fromIcd: true } : entry;
     }));
@@ -79,7 +86,7 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
   const noRoom = useRoom().blockedFor(entries.length);
 
   const update = (recordId: string, host: string | null, port: number) => {
-    setEntries((list) => list.map((entry) => (entry.record.id === recordId ? { ...entry, host, port, touched: true, fromIcd: false } : entry)));
+    setEntries((list) => list.map((entry) => (entry.record.id === recordId ? { ...entry, host, port, touched: true, fromIcd: false, fromEvent: false } : entry)));
     setRefused(null);
   };
 
@@ -91,6 +98,11 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
     try {
       await api.startGroup(items, nickname, speed);
       rememberTargets(items);
+      if (event) {
+        // best effort: the replays already started
+        void api.saveEventTargets(event.id, Object.fromEntries(items.map((item) => [item.recordId, { host: item.host, port: item.port }])))
+          .catch(() => undefined);
+      }
       toast('success', t('together.started', { n: items.length }));
       onStarted();
       onClose();
@@ -128,7 +140,8 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
                 <strong className="grow ellipsis">{entry.record.name}</strong>
                 <ModeBadge mode={entry.mode} />
               </div>
-              <span className="small muted">{t(`modeHint.${entry.mode}`)}{entry.fromIcd && <> · {t('together.fromIcd')}</>}</span>
+              <span className="small muted">{t(`modeHint.${entry.mode}`)}{entry.fromIcd && <> · {t('together.fromIcd')}</>}
+                {entry.fromEvent && <> · {t('together.fromEvent')}</>}</span>
               <TargetFields mode={entry.mode} host={entry.host} port={entry.port} autoFocus={index === 0}
                 onChange={(host, port) => update(entry.record.id, host, port)} />
               {duplicate && <span className="error-text">{t('together.duplicate')}</span>}

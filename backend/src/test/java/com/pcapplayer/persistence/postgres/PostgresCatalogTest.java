@@ -6,6 +6,7 @@ import com.pcapplayer.persistence.filesystem.FileSystemBlobStore;
 import com.pcapplayer.playback.model.HistoryEntry;
 import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Event;
+import com.pcapplayer.recordManagement.model.EventTarget;
 import com.pcapplayer.recordManagement.model.SavedPlaylist;
 import com.pcapplayer.recordManagement.model.Tag;
 import com.pcapplayer.recordManagement.repository.BlobDocumentStore;
@@ -80,7 +81,7 @@ class PostgresCatalogTest {
         byte[] icd = "{ \"id\": \"icd-1\",   \"name\": \"spaced as uploaded\" }".getBytes(StandardCharsets.UTF_8);
         first.putIcdJson("icd-1", icd);
         first.putIcdSettings(new IcdSettings("icd-1", "10.0.0.5", 5100, List.of(1L), 16L, "targets[*].id"));
-        first.putEvent(new Event("e1", "Rocket", "", 1, 2, List.of("r1"), "tester", 1, 1));
+        first.putEvent(new Event("e1", "Rocket", "", 1, 2, List.of("r1"), "tester", 1, 1, Map.of("r1", new EventTarget("10.0.0.5", 5100))));
         first.addHistory(history("h1"));
 
         CatalogRepository again = pod();
@@ -91,6 +92,7 @@ class PostgresCatalogTest {
         assertArrayEquals(icd, again.icdJson("icd-1"), "an ICD is kept exactly as uploaded");
         assertEquals(5100, again.icdSettings("icd-1").defaultPort());
         assertEquals("Rocket", again.event("e1").name());
+        assertEquals(5100, again.event("e1").targets().get("r1").port());
         assertEquals(List.of("h1"), again.history().stream().map(HistoryEntry::id).toList());
 
         first.deleteEvent("e1");

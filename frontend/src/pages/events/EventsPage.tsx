@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { PcapEvent } from '../../api/types';
+import { EditEventDialog } from '../../components/events/EditEventDialog';
 import { EventBuilder } from '../../components/events/EventBuilder';
 import { Icon } from '../../components/common/Icon';
 import { Confirm } from '../../components/common/Modal';
@@ -20,6 +21,7 @@ export function EventsPage() {
   const { run } = useAction();
   const [archiveConfigured, setArchiveConfigured] = useState(false);
   const [deleting, setDeleting] = useState<PcapEvent | null>(null);
+  const [editing, setEditing] = useState<PcapEvent | null>(null);
   const events = [...catalog.events].sort((a, b) => b.fromUs - a.fromUs);
 
   useEffect(() => {
@@ -60,6 +62,7 @@ export function EventsPage() {
                   </div>
                   <div className="list-row-actions">
                     <Link className="btn sm" to={`/?event=${event.id}`}><Icon name="play" size={12} />{t('ev.open')}</Link>
+                    <button className="btn ghost icon sm" title={t('common.edit')} onClick={() => setEditing(event)}><Icon name="edit" /></button>
                     <button className="btn ghost icon sm" title={t('common.delete')} onClick={() => setDeleting(event)}><Icon name="trash" /></button>
                   </div>
                 </div>
@@ -68,6 +71,7 @@ export function EventsPage() {
           </div>
         </section>
       </div>
+      {editing && <EditEventDialog event={editing} onClose={() => setEditing(null)} />}
       {deleting && (
         <Confirm title={t('ev.deleteTitle')} body={t('ev.deleteBody', { name: deleting.name })} danger
           confirmLabel={t('common.delete')} cancelLabel={t('common.cancel')} onConfirm={() => void remove()} onCancel={() => setDeleting(null)} />

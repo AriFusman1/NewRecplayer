@@ -4,6 +4,7 @@ import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.pcapProcessing.script.EConnectionMode;
 import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Event;
+import com.pcapplayer.recordManagement.model.EventTarget;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.testSupport.CaptureFiles;
 import com.pcapplayer.testSupport.CaptureFiles.Frame;
@@ -111,7 +112,12 @@ class EventServiceTest {
         test.catalog.records().delete(busy.id());
         assertEquals(List.of(unknown.id()), test.repo.event(event.id()).recordIds(), "a deleted record leaves its events");
 
+        Event played = events.saveTargets(event.id(), Map.of(unknown.id(), new EventTarget(" 10.0.0.9 ", 6000), "stranger", new EventTarget("x", 1),
+                busy.id(), new EventTarget("10.0.0.8", 0)));
+        assertEquals(Map.of(unknown.id(), new EventTarget("10.0.0.9", 6000)), played.targets(), "only records of the event, valid ports");
+
         Event renamed = events.update(event.id(), new EventService.UpdateRequest("Rocket 2", null, null));
+        assertEquals(played.targets(), renamed.targets(), "kept by an edit");
         assertEquals("Rocket 2", renamed.name());
         assertEquals(List.of(unknown.id()), renamed.recordIds());
         events.delete(event.id());

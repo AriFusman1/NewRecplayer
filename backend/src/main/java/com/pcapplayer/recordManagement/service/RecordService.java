@@ -14,6 +14,7 @@ import com.pcapplayer.pcapProcessing.summary.CaptureSummary;
 import com.pcapplayer.persistence.FileCache;
 import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Event;
+import com.pcapplayer.recordManagement.model.EventTarget;
 import com.pcapplayer.recordManagement.model.PcapFile;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.model.RecordStats;
@@ -521,8 +522,10 @@ public class RecordService {
             for (Event event : repo.events()) {
                 if (!event.recordIds().contains(id)) continue;
                 List<String> remaining = event.recordIds().stream().filter(other -> !other.equals(id)).toList();
+                Map<String, EventTarget> targets = new LinkedHashMap<>(event.targets());
+                targets.remove(id);
                 repo.putEvent(new Event(event.id(), event.name(), event.description(), event.fromUs(), event.toUs(), remaining,
-                        event.createdBy(), event.createdAtMs(), System.currentTimeMillis()));
+                        event.createdBy(), event.createdAtMs(), System.currentTimeMillis(), targets));
             }
             boolean stillUsed = repo.records().stream().anyMatch(other -> other.fileId().equals(record.fileId()));
 

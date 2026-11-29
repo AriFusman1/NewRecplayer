@@ -120,6 +120,8 @@ export interface PcapEvent {
   createdBy: string;
   createdAtMs: number;
   updatedAtMs: number;
+  /** Where each record was last played as part of the event (record id → target). */
+  targets: Record<string, { host: string | null; port: number }>;
 }
 
 export type Relevance = 'RELEVANT' | 'ONLY_KEEPALIVE' | 'NO_ICD' | 'NO_DATA_IN_RANGE';

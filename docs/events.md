@@ -51,6 +51,10 @@ Open **Events** in the bottom bar.
   same target and are flagged: give each its own port or host, then **Play all**. The records start
   together, as in any *Play together*. When there are fewer free replay slots than records, only the first
   ones are offered, and the bar says so.
+- The targets used by **Play event** are saved with the event: the next Play event starts with them (marked
+  *target from the last play of this event*), before the ICD default.
+- **Edit** an event (Events page, pencil): rename it, change its description, remove records, or add records that
+  overlap its time (the same search as when building it).
 - Deleting an event keeps its records. Deleting a record takes it out of its events.
 
 ## ICD on a record
@@ -124,6 +128,7 @@ Environment variables: `EVENTS_MAX_RECORDS`, `EVENTS_ARCHIVE_MARGIN_MINUTES`.
 | `POST /api/events/search` | `{fromUs, toUs}` → overlapping records with relevance, ICD (detected or not), counts per type |
 | `POST /api/events` | `{name, description, fromUs, toUs, recordIds, assignIcds: {recordId: icdId}, createdBy}` |
 | `PUT` / `DELETE /api/events/{id}` | rename, describe, change records (`{name?, description?, recordIds?}`) / delete |
+| `PUT /api/events/{id}/targets` | `{targets: {recordId: {host, port}}}`: where the records were played |
 | `GET` / `PUT /api/icds/{id}/settings` | `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
 | `GET /api/records/track-counts` | record id → distinct tracks, for the records whose ICD has a track ID field |
 | `POST /api/records/icd` | `{recordIds, icdId}` (null = back to the category's) → `{updated}` |

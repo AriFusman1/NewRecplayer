@@ -752,6 +752,12 @@ export const en = {
   'err.INVALID_SPEED': 'The speed must be between {min} and {max}.',
   'tf.appliesTo': 'Used for every record whose messages follow this ICD',
   'icds.timeFix': 'Time fix',
+  'together.fromEvent': 'target from the last play of this event',
+  'ev.editTitle': 'Edit event [{name}]',
+  'ev.removeRecord': 'Remove from the event (the record stays)',
+  'ev.noRecordsLeft': 'No records left: add some, or delete the event.',
+  'ev.addFromRange': 'Add records from the event\'s time',
+  'ev.nothingToAdd': 'No other record overlaps the event\'s time.',
 } as const;
 
 export type MessageKey = keyof typeof en;

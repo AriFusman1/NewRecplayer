@@ -1,11 +1,18 @@
 package com.pcapplayer.web.routes;
 
+import com.pcapplayer.recordManagement.model.EventTarget;
 import com.pcapplayer.recordManagement.service.EventService;
 import com.pcapplayer.web.Http;
 import io.vertx.ext.web.Router;
 
+import java.util.Map;
+
 /** Events: searching a time range for relevant records, and the saved events. */
 public final class EventRoutes {
+
+    /** Record id → where it was played. */
+    record TargetsBody(Map<String, EventTarget> targets) {
+    }
 
     private EventRoutes() {
     }
@@ -17,6 +24,8 @@ public final class EventRoutes {
                 events.create(Http.body(context, EventService.CreateRequest.class))));
         router.put("/api/events/:id").handler(context -> http.blocking(context, () ->
                 events.update(context.pathParam("id"), Http.body(context, EventService.UpdateRequest.class))));
+        router.put("/api/events/:id/targets").handler(context -> http.blocking(context, () ->
+                events.saveTargets(context.pathParam("id"), Http.body(context, TargetsBody.class).targets())));
         router.delete("/api/events/:id").handler(context -> http.blockingVoid(context, () ->
                 events.delete(context.pathParam("id"))));
     }

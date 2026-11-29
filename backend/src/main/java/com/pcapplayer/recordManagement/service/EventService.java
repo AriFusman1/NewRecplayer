@@ -9,6 +9,7 @@ import com.pcapplayer.icd.model.IcdDefinition;
 import com.pcapplayer.pcapProcessing.script.ReplayScript;
 import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Event;
+import com.pcapplayer.recordManagement.model.EventTarget;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.repository.CatalogRepository;
 
@@ -167,7 +168,7 @@ public class EventService {
             List<String> recordIds = existingRecords(request.recordIds());
             long now = System.currentTimeMillis();
             Event event = new Event(UUID.randomUUID().toString(), name, Strings.trimToEmpty(request.description()), fromUs, toUs,
-                    recordIds, request.createdBy(), now, now);
+                    recordIds, request.createdBy(), now, now, Map.of());
             assign.keySet().retainAll(recordIds);
             icds.applyIcds(assign);
             writeToStorage(() -> repo.putEvent(event));
@@ -184,8 +185,33 @@ public class EventService {
             if (nameTaken(repo.events(), Event::name, Event::id, name, id)) throw nameExists("EVENT_NAME_TAKEN", name, "Event name already used");
             List<String> recordIds = request.recordIds() == null ? old.recordIds() : existingRecords(request.recordIds());
             String description = request.description() == null ? old.description() : request.description().trim();
+            Map<String, EventTarget> targets = new LinkedHashMap<>(old.targets());
+            targets.keySet().retainAll(recordIds); // a removed record forgets its target
             Event event = new Event(id, name, description, old.fromUs(), old.toUs(), recordIds, old.createdBy(), old.createdAtMs(),
-                    System.currentTimeMillis());
+                    System.currentTimeMillis(), targets);
+            writeToStorage(() -> repo.putEvent(event));
+            return event;
+        });
+    }
+
+    /**
+     * Remembers where the event's records were played ("Play event"), so the next time starts with the same targets.
+     * Targets of records that are not in the event are ignored; records not mentioned keep theirs.
+     */
+    public Event saveTargets(String id, Map<String, EventTarget> played) {
+        return catalog.mutate(() -> {
+            Event old = requireEvent(id);
+            Map<String, EventTarget> targets = new LinkedHashMap<>(old.targets());
+
+            if (played != null) {
+                played.forEach((recordId, target) -> {
+                    if (target != null && old.recordIds().contains(recordId) && target.port() >= 1 && target.port() <= 65535) {
+                        targets.put(recordId, new EventTarget(Strings.blankToNull(target.host()), target.port()));
+                    }
+                });
+            }
+            Event event = new Event(id, old.name(), old.description(), old.fromUs(), old.toUs(), old.recordIds(), old.createdBy(),
+                    old.createdAtMs(), System.currentTimeMillis(), targets);
             writeToStorage(() -> repo.putEvent(event));
             return event;
         });

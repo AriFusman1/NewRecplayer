@@ -197,6 +197,9 @@ export const api = {
   updateEvent: (id: string, body: { name?: string; description?: string; recordIds?: string[] }) =>
     call<PcapEvent>('PUT', `/api/events/${id}`, body),
   deleteEvent: (id: string) => call<void>('DELETE', `/api/events/${id}`),
+  /** Remembers where the event's records were played, for the next "Play event". */
+  saveEventTargets: (id: string, targets: Record<string, { host: string | null; port: number }>) =>
+    call<PcapEvent>('PUT', `/api/events/${id}/targets`, { targets }),
   tagJob: (id: string, status?: FileStatus) =>
     call<TagJob>('GET', `/api/tag-jobs/${id}${status ? `?status=${status}` : ''}`),
   createTagJob: (request: CreateTagJob) => call<TagJob>('POST', '/api/tag-jobs', request),
