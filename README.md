@@ -370,6 +370,20 @@ through to the backend on port 8080.
    Optionally scan an archive S3 folder too: its relevant files are saved as records cut to that range.
    Name and save the event. It shows on its records, the Player can filter by it, and **Play event**
    plays its records together, each to its own target. Details: [docs/events.md](docs/events.md).
+10. **From a script or CI job**: `tools/pcap_play.py` (Python 3 standard library only) plays records,
+    an event, a tag or a category through the server, in batches, waits, prints a JSON summary and exits
+    with 0 when every record completed, 1 when any failed, was stopped or skipped, 2 for a bad request.
+
+    ```bash
+    python3 tools/pcap_play.py --base http://pcap-player:8090 --event "Launch" --speed 5
+    python3 tools/pcap_play.py --tag regression --category Radar --batch-size 5 --host 10.0.0.7 --port 6000
+    python3 tools/pcap_play.py --event Launch --dry-run      # the records and targets, nothing played
+    ```
+
+    Each record plays to the event's remembered target, else its ICD's default target, else `--host` /
+    `--port` (`--override` uses those for all). `--timeout S` stops the run after S seconds; Ctrl+C stops
+    it too. `python3 tools/pcap_play.py --help` lists every option. The run shows in Now Playing like
+    one started from the UI.
 
 ---
 
@@ -997,6 +1011,7 @@ with `active`/`max` for the global limit),
 cd backend && mvn test                   # backend unit tests
 cd frontend && npx tsc --noEmit -p .     # frontend type check (also part of npm run build)
 cd frontend && npm test                  # frontend unit tests (Node's built-in test runner, no extra packages)
+python3 -m unittest discover -s tools/tests   # tools/pcap_play.py, against a fake server
 ```
 
 Frontend unit tests are `src/**/*.test.ts`; `npm test` compiles them with `tsconfig.test.json` and runs
