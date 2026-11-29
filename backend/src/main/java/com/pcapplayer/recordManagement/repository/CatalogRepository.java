@@ -16,6 +16,7 @@ import com.pcapplayer.recordManagement.model.SavedPlaylist;
 import com.pcapplayer.recordManagement.model.Tag;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -24,51 +25,31 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 
 /**
- * All metadata, held in memory and written through to the blob store on every change.
+ * All metadata, held in memory and written through to a {@link DocumentStore} on every change: JSON objects in the
+ * blob store (one process), or a PostgreSQL table shared by several pods. Captures themselves are always in the blob
+ * store ({@code pcaps/{fileId}.pcap|pcapng}).
  * <pre>
- * pcaps/{fileId}.pcap|pcapng   the capture
- * pcaps/{fileId}.json          {@link PcapFile}
- * records/{recordId}.json      {@link Record}
- * categories/{id}.json         {@link Category}
- * playlists/{id}.json          {@link SavedPlaylist}
- * icds/{icdId}.json            an uploaded ICD, exactly as uploaded (JSON ICD format)
- * icdsettings/{icdId}.json     {@link IcdSettings}: default play target and keep-alive messages of an ICD
- * events/{id}.json             {@link Event}: records of several sources from the same time
- * timefix/{categoryId}.json    {@link TimeFixProfile} of a category
- * tagrules/{categoryId}.json   {@link CategoryTagRules}: the auto-tagging rules of a category
- * tagjobs/{jobId}.json         {@link TagJob}: an auto-tagging run and its per-file results
- * tags.json                    [{@link Tag}]
- * history.json                 [{@link HistoryEntry}] newest first
+ * FILE          {@link PcapFile}             RECORD        {@link Record}
+ * CATEGORY      {@link Category}             PLAYLIST      {@link SavedPlaylist}
+ * ICD           an uploaded ICD, as uploaded  ICD_SETTINGS  {@link IcdSettings}
+ * EVENT         {@link Event}                TIME_FIX      {@link TimeFixProfile} of a category
+ * TAG_RULES     {@link CategoryTagRules}     TAG_JOB       {@link TagJob}
+ * TAGS          [{@link Tag}]                HISTORY       [{@link HistoryEntry}] newest first
  * </pre>
- * Guarded by a read/write lock: reads run concurrently and return copies; writes are exclusive.
- * Multi-step mutations run under {@link #exclusive}.
+ * Guarded by a read/write lock: reads run concurrently and return copies; writes are exclusive. Multi-step mutations
+ * run under {@link #exclusive}, which with a shared store also takes the store-wide lock and first applies what other
+ * pods wrote. {@link #refresh} applies those writes at any time (the change listener calls it).
  */
 public class CatalogRepository {
 
     private static final Logger LOG = Logger.getLogger(CatalogRepository.class.getName());
-    private static final String JSON = "application/json";
-    private static final String CATEGORIES = "categories/";
-    private static final String PCAPS = "pcaps/";
-    private static final String RECORDS = "records/";
-    private static final String PLAYLISTS = "playlists/";
-    private static final String ICDS = "icds/";
-    private static final String TIMEFIX = "timefix/";
-    private static final String TAGRULES = "tagrules/";
-    private static final String TAGJOBS = "tagjobs/";
-    private static final String ICD_SETTINGS = "icdsettings/";
-    private static final String EVENTS = "events/";
-    private static final int LOAD_THREADS = 16;
 
+    private final DocumentStore documents;
     private final BlobStore store;
     private final int historySize;
     private final Map<String, Category> categories = new LinkedHashMap<>();
@@ -86,7 +67,17 @@ public class CatalogRepository {
     private final List<HistoryEntry> history = new ArrayList<>();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
 
+    /** Metadata as JSON objects in {@code store} (one process). */
     public CatalogRepository(BlobStore store, int historySize) {
+        this(new BlobDocumentStore(store), store, historySize);
+    }
+
+    /**
+     * @param documents where the metadata is kept
+     * @param store     where the captures are kept
+     */
+    public CatalogRepository(DocumentStore documents, BlobStore store, int historySize) {
+        this.documents = documents;
         this.store = store;
         this.historySize = historySize;
     }
@@ -118,54 +109,33 @@ public class CatalogRepository {
     }
 
     /**
-     * Runs {@code work} holding the write lock, so a check-then-write sequence across several
-     * calls is atomic. The lock is reentrant: {@code work} may call any method of this class.
+     * Runs {@code work} holding the write lock (and, with a shared store, the store-wide lock after applying what other
+     * pods wrote), so a check-then-write sequence across several calls is atomic. Reentrant: {@code work} may call any
+     * method of this class.
      */
     public <T> T exclusive(Supplier<T> work) {
         lock.writeLock().lock();
 
         try {
-            return work.get();
+            return documents.locked(() -> {
+                applyChanges();
+                return work.get();
+            });
         } finally {
             lock.writeLock().unlock();
         }
     }
 
+    /** True when other pods share the store. */
+    public boolean shared() {
+        return documents.shared();
+    }
+
     /** Loads everything from the store (startup). */
     public void load() throws IOException {
         write(() -> {
-            categories.clear();
-            records.clear();
-            files.clear();
-            tags.clear();
-            history.clear();
-            playlists.clear();
-            icdJson.clear();
-            profiles.clear();
-            tagRules.clear();
-            tagJobs.clear();
-            icdSettings.clear();
-            events.clear();
-            loadAll(CATEGORIES, Category.class, Category::id, categories);
-            loadAll(PCAPS, PcapFile.class, PcapFile::id, files);
-            loadAll(RECORDS, Record.class, Record::id, records);
-            taggingIndex.clear();
-            records.values().forEach(taggingIndex::add);
-            loadAll(PLAYLISTS, SavedPlaylist.class, SavedPlaylist::id, playlists);
-            loadAll(TIMEFIX, TimeFixProfile.class, TimeFixProfile::categoryId, profiles);
-            loadAll(TAGRULES, CategoryTagRules.class, CategoryTagRules::categoryId, tagRules);
-            loadAll(TAGJOBS, TagJob.class, TagJob::id, tagJobs);
-            loadAll(ICD_SETTINGS, IcdSettings.class, IcdSettings::icdId, icdSettings);
-            loadAll(EVENTS, Event.class, Event::id, events);
-            loadRaw(ICDS, icdJson);
-            byte[] tagsJson = store.get("tags.json");
-
-            if (tagsJson != null) tags.addAll(Json.MAPPER.readValue(tagsJson, new TypeReference<List<Tag>>() {
-            }));
-            byte[] historyJson = store.get("history.json");
-
-            if (historyJson != null) history.addAll(Json.MAPPER.readValue(historyJson, new TypeReference<List<HistoryEntry>>() {
-            }));
+            clearAll();
+            for (DocumentStore.Document document : documents.loadAll()) apply(document);
             LOG.info("Loaded " + categories.size() + " categories, " + records.size() + " records, "
                     + files.size() + " files, " + tags.size() + " tags, " + playlists.size() + " playlists, " + history.size() + " history entries, "
                     + icdJson.size() + " ICDs, " + profiles.size() + " time-fix profiles, " + events.size() + " events");
@@ -173,51 +143,86 @@ public class CatalogRepository {
     }
 
     /**
-     * Reads every {@code <prefix><id>.json} object into {@code into}, keyed by id. Objects are fetched
-     * in parallel (one request each, which adds up on S3) but inserted in listing order.
+     * Applies what other pods wrote since the last call.
+     *
+     * @return how many documents changed
      */
-    private <T> void loadAll(String prefix, Class<T> type, Function<T, String> id, Map<String, T> into) throws IOException {
-        List<String> keys = store.list(prefix).stream().filter(key -> key.endsWith(".json")).toList();
-        if (keys.isEmpty()) return;
-        ExecutorService pool = Executors.newFixedThreadPool(Math.min(LOAD_THREADS, keys.size()));
+    public int refresh() throws IOException {
+        lock.writeLock().lock();
 
         try {
-            List<Future<T>> pending = new ArrayList<>();
-            for (String key : keys) pending.add(pool.submit(() -> Json.read(store.get(key), type)));
-
-            for (Future<T> pendingItem : pending) {
-                T item = await(pendingItem);
-                into.put(id.apply(item), item);
-            }
+            return applyChanges();
         } finally {
-            pool.shutdownNow();
+            lock.writeLock().unlock();
         }
     }
 
-    /** Reads every {@code <prefix><id>.json} object as raw bytes, keyed by id. */
-    private void loadRaw(String prefix, Map<String, byte[]> into) throws IOException {
-        for (String key : store.list(prefix)) {
-            if (!key.endsWith(".json")) continue;
-            String id = key.substring(key.lastIndexOf('/') + 1, key.length() - ".json".length());
-            byte[] bytes = store.get(key);
-            if (bytes != null) into.put(id, bytes);
-        }
-    }
-
-    private static <T> T await(Future<T> future) throws IOException {
+    private int applyChanges() {
         try {
-            return future.get();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while loading metadata", e);
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException ioError) throw ioError;
-            throw new IOException(e.getCause());
+            List<DocumentStore.Document> changes = documents.changes();
+            for (DocumentStore.Document document : changes) apply(document);
+            return changes.size();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
-    private static String key(String prefix, String id) {
-        return prefix + id + ".json";
+    private void clearAll() {
+        categories.clear();
+        records.clear();
+        files.clear();
+        tags.clear();
+        history.clear();
+        playlists.clear();
+        icdJson.clear();
+        profiles.clear();
+        tagRules.clear();
+        tagJobs.clear();
+        icdSettings.clear();
+        events.clear();
+        taggingIndex.clear();
+    }
+
+    /** Puts one document into memory (a null JSON removes it). Call holding the write lock. */
+    private void apply(DocumentStore.Document document) throws IOException {
+        String id = document.id();
+        byte[] json = document.json();
+
+        switch (document.kind()) {
+            case CATEGORY -> putOrRemove(categories, id, json, Category.class);
+            case FILE -> putOrRemove(files, id, json, PcapFile.class);
+            case RECORD -> {
+                taggingIndex.remove(records.get(id));
+                putOrRemove(records, id, json, Record.class);
+                Record record = records.get(id);
+                if (record != null) taggingIndex.add(record);
+            }
+            case PLAYLIST -> putOrRemove(playlists, id, json, SavedPlaylist.class);
+            case ICD -> {
+                if (json == null) icdJson.remove(id);
+                else icdJson.put(id, json);
+            }
+            case ICD_SETTINGS -> putOrRemove(icdSettings, id, json, IcdSettings.class);
+            case EVENT -> putOrRemove(events, id, json, Event.class);
+            case TIME_FIX -> putOrRemove(profiles, id, json, TimeFixProfile.class);
+            case TAG_RULES -> putOrRemove(tagRules, id, json, CategoryTagRules.class);
+            case TAG_JOB -> putOrRemove(tagJobs, id, json, TagJob.class);
+            case TAGS -> {
+                tags.clear();
+                if (json != null) tags.addAll(Json.MAPPER.readValue(json, new TypeReference<List<Tag>>() {
+                }));
+            }
+            case HISTORY -> {
+                history.clear();
+                if (json != null) history.addAll(Json.MAPPER.readValue(json, new TypeReference<List<HistoryEntry>>() {
+                }));
+            }
+        }
+    }
+
+    private static <T> void putOrRemove(Map<String, T> into, String id, byte[] json, Class<T> type) throws IOException {
+        if (json == null) into.remove(id);
+        else into.put(id, Json.read(json, type));
     }
 
     // ---------------------------------------------------------------- reads
@@ -336,41 +341,47 @@ public class CatalogRepository {
 
     // ---------------------------------------------------------------- writes
 
-    public void putCategory(Category category) throws IOException {
+    /** Writes a document through and puts it in memory. */
+    private void save(EDocumentKind kind, String id, Object value) throws IOException {
+        byte[] json = value instanceof byte[] raw ? raw : Json.bytes(value);
+
         write(() -> {
-            store.put(key(CATEGORIES, category.id()), Json.bytes(category), JSON);
-            categories.put(category.id(), category);
+            documents.put(kind, id, json);
+            apply(new DocumentStore.Document(kind, id, json));
         });
+    }
+
+    /** Deletes a document and removes it from memory. */
+    private void remove(EDocumentKind kind, String id) throws IOException {
+        write(() -> {
+            documents.delete(kind, id);
+            apply(new DocumentStore.Document(kind, id, null));
+        });
+    }
+
+    public void putCategory(Category category) throws IOException {
+        save(EDocumentKind.CATEGORY, category.id(), category);
     }
 
     public void deleteCategory(String id) throws IOException {
-        write(() -> {
-            store.delete(key(CATEGORIES, id));
-            categories.remove(id);
-        });
+        remove(EDocumentKind.CATEGORY, id);
     }
 
     public void putRecord(Record record) throws IOException {
-        write(() -> {
-            store.put(key(RECORDS, record.id()), Json.bytes(record), JSON);
-            taggingIndex.remove(records.put(record.id(), record));
-            taggingIndex.add(record);
-        });
+        save(EDocumentKind.RECORD, record.id(), record);
     }
 
     public void deleteRecord(String id) throws IOException {
-        write(() -> {
-            store.delete(key(RECORDS, id));
-            taggingIndex.remove(records.remove(id));
-        });
+        remove(EDocumentKind.RECORD, id);
     }
 
     /** Uploads the capture first, then its metadata, so a listed file always has its bytes. */
     public void putFile(PcapFile file, Path localCopy) throws IOException {
         write(() -> {
             store.putFile(file.objectKey(), localCopy, "application/vnd.tcpdump.pcap");
-            store.put(file.metaKey(), Json.bytes(file), JSON);
-            files.put(file.id(), file);
+            byte[] json = Json.bytes(file);
+            documents.put(EDocumentKind.FILE, file.id(), json);
+            apply(new DocumentStore.Document(EDocumentKind.FILE, file.id(), json));
         });
     }
 
@@ -378,120 +389,88 @@ public class CatalogRepository {
         write(() -> {
             PcapFile file = files.get(id);
             if (file == null) return;
-            store.delete(file.metaKey());
+            documents.delete(EDocumentKind.FILE, id);
             store.delete(file.objectKey());
             files.remove(id);
         });
     }
 
     public void putPlaylist(SavedPlaylist playlist) throws IOException {
-        write(() -> {
-            store.put(key(PLAYLISTS, playlist.id()), Json.bytes(playlist), JSON);
-            playlists.put(playlist.id(), playlist);
-        });
+        save(EDocumentKind.PLAYLIST, playlist.id(), playlist);
     }
 
     public void deletePlaylist(String id) throws IOException {
-        write(() -> {
-            store.delete(key(PLAYLISTS, id));
-            playlists.remove(id);
-        });
+        remove(EDocumentKind.PLAYLIST, id);
     }
 
     public void putIcdJson(String id, byte[] json) throws IOException {
-        write(() -> {
-            store.put(key(ICDS, id), json, JSON);
-            icdJson.put(id, json);
-        });
+        save(EDocumentKind.ICD, id, json);
     }
 
     public void deleteIcdJson(String id) throws IOException {
-        write(() -> {
-            store.delete(key(ICDS, id));
-            icdJson.remove(id);
-        });
+        remove(EDocumentKind.ICD, id);
     }
 
     public void putProfile(TimeFixProfile profile) throws IOException {
-        write(() -> {
-            store.put(key(TIMEFIX, profile.categoryId()), Json.bytes(profile), JSON);
-            profiles.put(profile.categoryId(), profile);
-        });
+        save(EDocumentKind.TIME_FIX, profile.categoryId(), profile);
     }
 
     /** Deletes a category's profile, if it has one. */
     public void deleteProfile(String categoryId) throws IOException {
-        write(() -> {
-            if (profiles.remove(categoryId) != null) store.delete(key(TIMEFIX, categoryId));
-        });
+        if (profile(categoryId) != null) remove(EDocumentKind.TIME_FIX, categoryId);
     }
 
     public void putTagRules(CategoryTagRules rules) throws IOException {
-        write(() -> {
-            store.put(key(TAGRULES, rules.categoryId()), Json.bytes(rules), JSON);
-            tagRules.put(rules.categoryId(), rules);
-        });
+        save(EDocumentKind.TAG_RULES, rules.categoryId(), rules);
     }
 
     /** Deletes a category's auto-tagging rules, if it has any. */
     public void deleteTagRules(String categoryId) throws IOException {
-        write(() -> {
-            if (tagRules.remove(categoryId) != null) store.delete(key(TAGRULES, categoryId));
-        });
+        if (tagRules(categoryId) != null) remove(EDocumentKind.TAG_RULES, categoryId);
     }
 
     public void putTagJob(TagJob job) throws IOException {
-        write(() -> {
-            store.put(key(TAGJOBS, job.id()), Json.bytes(job), JSON);
-            tagJobs.put(job.id(), job);
-        });
+        save(EDocumentKind.TAG_JOB, job.id(), job);
     }
 
     public void putIcdSettings(IcdSettings settings) throws IOException {
-        write(() -> {
-            store.put(key(ICD_SETTINGS, settings.icdId()), Json.bytes(settings), JSON);
-            icdSettings.put(settings.icdId(), settings);
-        });
+        save(EDocumentKind.ICD_SETTINGS, settings.icdId(), settings);
     }
 
     /** Deletes an ICD's settings, if it has any. */
     public void deleteIcdSettings(String icdId) throws IOException {
-        write(() -> {
-            if (icdSettings.remove(icdId) != null) store.delete(key(ICD_SETTINGS, icdId));
-        });
+        if (icdSettings(icdId) != null) remove(EDocumentKind.ICD_SETTINGS, icdId);
     }
 
     public void putEvent(Event event) throws IOException {
-        write(() -> {
-            store.put(key(EVENTS, event.id()), Json.bytes(event), JSON);
-            events.put(event.id(), event);
-        });
+        save(EDocumentKind.EVENT, event.id(), event);
     }
 
     public void deleteEvent(String id) throws IOException {
-        write(() -> {
-            store.delete(key(EVENTS, id));
-            events.remove(id);
-        });
+        remove(EDocumentKind.EVENT, id);
     }
 
     public void saveTags(Collection<Tag> newTags) throws IOException {
-        write(() -> {
-            List<Tag> copy = new ArrayList<>(newTags);
-            store.put("tags.json", Json.bytes(copy), JSON);
-            tags.clear();
-            tags.addAll(copy);
-        });
+        save(EDocumentKind.TAGS, EDocumentKind.SINGLE_ID, new ArrayList<>(newTags));
     }
 
+    /** Adds a run at the top, keeping the newest {@code historySize}. Atomic across pods with a shared store. */
     public void addHistory(HistoryEntry e) throws IOException {
-        write(() -> {
-            List<HistoryEntry> copy = new ArrayList<>(history);
-            copy.add(0, e);
-            while (copy.size() > historySize) copy.remove(copy.size() - 1);
-            store.put("history.json", Json.bytes(copy), JSON);
-            history.clear();
-            history.addAll(copy);
-        });
+        try {
+            exclusive(() -> {
+                List<HistoryEntry> copy = new ArrayList<>(history);
+                copy.add(0, e);
+                while (copy.size() > historySize) copy.remove(copy.size() - 1);
+
+                try {
+                    save(EDocumentKind.HISTORY, EDocumentKind.SINGLE_ID, copy);
+                } catch (IOException ioError) {
+                    throw new UncheckedIOException(ioError);
+                }
+                return null;
+            });
+        } catch (UncheckedIOException ioError) {
+            throw ioError.getCause();
+        }
     }
 }

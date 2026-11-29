@@ -5,7 +5,7 @@ import com.pcapplayer.common.Secrets;
 /** Typed view of application.yml (kebab-case keys). */
 public record AppConfig(Server server, Storage storage, S3 s3, String workDir, Cache cache, Upload upload,
                         Replay replay, Extraction extraction, History history, HistogramCfg histogram,
-                        ArchiveS3 archiveS3, AutoTag autoTag, Events events) {
+                        ArchiveS3 archiveS3, AutoTag autoTag, Events events, Database database) {
 
     public record Server(String host, int port) {
     }
@@ -25,6 +25,25 @@ public record AppConfig(Server server, Storage storage, S3 s3, String workDir, C
     }
 
     public record Cache(long maxBytes) {
+    }
+
+    /**
+     * The optional PostgreSQL catalog. With a URL, the catalog (records, categories, ICDs, events, history, ...) is kept
+     * there instead of JSON objects in the blob store, and several pods can share it.
+     *
+     * @param url JDBC URL, e.g. {@code jdbc:postgresql://db:5432/pcapplayer}; empty = no database
+     */
+    public record Database(String url, String username, String password, int poolSize) {
+
+        public boolean configured() {
+            return url != null && !url.isBlank();
+        }
+
+        /** Never prints the password. */
+        @Override
+        public String toString() {
+            return "Database[url=" + url + ", username=" + username + ", password=" + Secrets.mask(password) + ", poolSize=" + poolSize + "]";
+        }
     }
 
     public record Upload(int expireMinutes) {

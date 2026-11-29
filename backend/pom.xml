@@ -26,6 +26,12 @@
         <jna.version>5.14.0</jna.version>
         <!-- in-memory cache of parsed captures (size-bounded, one load per key) -->
         <caffeine.version>3.1.8</caffeine.version>
+        <!-- optional PostgreSQL catalog (several pods share it): driver, connection pool, schema migrations -->
+        <postgresql.version>42.7.4</postgresql.version>
+        <hikaricp.version>6.2.1</hikaricp.version>
+        <flyway.version>11.7.2</flyway.version>
+        <!-- tests against a real PostgreSQL in Docker (skipped when Docker is not available) -->
+        <testcontainers.version>1.20.4</testcontainers.version>
 
         <junit.version>5.11.4</junit.version>
 
@@ -133,7 +139,41 @@
             <artifactId>url-connection-client</artifactId>
         </dependency>
 
+        <!-- Optional PostgreSQL catalog (database.url set): shared by several pods -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>${postgresql.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.zaxxer</groupId>
+            <artifactId>HikariCP</artifactId>
+            <version>${hikaricp.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <version>${flyway.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <version>${flyway.version}</version>
+        </dependency>
+
         <!-- Tests -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>${testcontainers.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${testcontainers.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

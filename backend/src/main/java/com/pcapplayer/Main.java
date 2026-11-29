@@ -13,14 +13,20 @@ import com.pcapplayer.pcapProcessing.summary.CaptureScanner;
 import com.pcapplayer.persistence.BlobStore;
 import com.pcapplayer.persistence.FileCache;
 import com.pcapplayer.persistence.filesystem.FileSystemBlobStore;
+import com.pcapplayer.persistence.postgres.CatalogImport;
+import com.pcapplayer.persistence.postgres.PostgresChangeListener;
+import com.pcapplayer.persistence.postgres.PostgresDatabase;
+import com.pcapplayer.persistence.postgres.PostgresDocumentStore;
 import com.pcapplayer.persistence.s3.S3BlobStore;
 import com.pcapplayer.playback.ReplayEngine;
 import com.pcapplayer.playback.model.HistoryEntry;
+import com.pcapplayer.recordManagement.repository.BlobDocumentStore;
 import com.pcapplayer.recordManagement.repository.CatalogRepository;
 import com.pcapplayer.recordManagement.service.CatalogService;
 import com.pcapplayer.uploadHandling.UploadService;
 import com.pcapplayer.web.ApiServer;
 import com.pcapplayer.web.live.LiveHub;
+import com.zaxxer.hikari.HikariDataSource;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 
@@ -55,7 +61,10 @@ public final class Main {
 
         BlobStore store = createBlobStore(config);
         ExtractionSettings extractionSettings = extractionSettings(config);
-        CatalogRepository repo = new CatalogRepository(store, config.history().size());
+        HikariDataSource dataSource = config.database().configured() ? PostgresDatabase.open(config.database()) : null;
+        PostgresDocumentStore postgres = dataSource == null ? null : new PostgresDocumentStore(dataSource);
+        CatalogRepository repo = postgres == null ? new CatalogRepository(store, config.history().size())
+                : new CatalogRepository(postgres, store, config.history().size());
         FileCache cache = new FileCache(store, work.resolve("cache"), config.cache().maxBytes());
         UploadService uploads = new UploadService(work.resolve("uploads"), new CaptureScanner(extractionSettings),
                 TimeUnit.MINUTES.toMillis(config.upload().expireMinutes()));
@@ -90,7 +99,11 @@ public final class Main {
         startHttp(vertx, config, new ApiServer.Services(catalog, uploads, cache, engine, hub, store, ready::get,
                 tagJobs, archive));
         schedulePurge(vertx, uploads, tagJobs);
-        loadMetadata(vertx, repo, ready, tagJobs);
+        loadMetadata(vertx, repo, ready, tagJobs, postgres == null ? () -> { } : () -> {
+            CatalogImport.importIfEmpty(postgres, new BlobDocumentStore(store));
+            // other pods' writes reach this pod's memory and its viewers
+            new PostgresChangeListener(dataSource, postgres, () -> refreshCatalog(repo, hub)).start();
+        });
         registerShutdownHook(vertx, engine);
     }
 
@@ -137,8 +150,24 @@ public final class Main {
     }
 
     /** Readiness stays DOWN until the metadata is loaded; retries periodically (storage may start later). */
-    private static void loadMetadata(Vertx vertx, CatalogRepository repo, AtomicBoolean ready, TagJobService tagJobs) {
+    /** Work done once before the first load (moving the catalog into PostgreSQL, starting its change listener). */
+    @FunctionalInterface
+    private interface BeforeLoad {
+        void run() throws IOException;
+    }
+
+    private static void refreshCatalog(CatalogRepository repo, LiveHub hub) {
+        try {
+            if (repo.refresh() > 0) hub.catalogChanged();
+        } catch (IOException e) {
+            LOG.log(Level.WARNING, "Cannot read catalog changes", e);
+        }
+    }
+
+    private static void loadMetadata(Vertx vertx, CatalogRepository repo, AtomicBoolean ready, TagJobService tagJobs,
+                                     BeforeLoad beforeLoad) {
         vertx.executeBlocking(() -> {
+            beforeLoad.run();
             repo.load();
             tagJobs.recoverInterrupted(); // jobs cut off by a restart become FAILED
             return null;
@@ -147,7 +176,7 @@ public final class Main {
                 ready.set(true);
             } else {
                 LOG.warning("Loading metadata failed, retrying in " + METADATA_RETRY_MS + " ms: " + result.cause().getMessage());
-                vertx.setTimer(METADATA_RETRY_MS, id -> loadMetadata(vertx, repo, ready, tagJobs));
+                vertx.setTimer(METADATA_RETRY_MS, id -> loadMetadata(vertx, repo, ready, tagJobs, beforeLoad));
             }
         });
     }

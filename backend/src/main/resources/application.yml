@@ -15,6 +15,15 @@ storage:
   type: s3
   filesystem-root: /tmp/pcap-player/store
 
+# Optional PostgreSQL catalog. Set a URL to keep the catalog there instead of JSON objects in the
+# blob store: required to run several pods. On the first start with an empty database the existing
+# catalog is copied in. The captures stay in the blob store either way.
+database:
+  url: ""                     # e.g. jdbc:postgresql://db:5432/pcapplayer
+  username: ""
+  password: ""
+  pool-size: 10
+
 s3:
   # Empty endpoint = AWS. For MinIO / S3-compatible servers set e.g. http://minio:9000
   endpoint: ""
