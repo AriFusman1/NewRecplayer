@@ -44,9 +44,26 @@ Open **Auto tagging** in the bottom bar.
      selection. Nothing is silently left out.
 3. **Rules**: tick the category's rules to use in this run, or create and edit them here.
 4. **Evaluate only**: tick it to run everything but **save nothing**, to try rules out.
-   **Save relevant parts only**: a matched file becomes one record per part with relevant data (messages that are
-   not keep-alives of the ICD; a part ends after 30 s without them and gets 5 s on each side), named
-   "name (part 1)", "name (part 2)", ..., instead of one record of the whole file. Event scans have the same option.
+   Otherwise choose **what to save from each matched file** (a drawing on the page shows it). The pcap is stored
+   once either way; several records share it, named "name (part 1)", "name (part 2)", ...
+   - **Each salvo** (default): one record per salvo. A salvo is where the message graph rises above normal around a
+     rule match, until it returns to normal:
+     - when the ICD has keep-alive types, normal is "only keep-alives": the salvo runs from the first to the last
+       message of another type;
+     - without keep-alive types, normal is the file's usual rate (the median count per bin, bins of a tenth of the
+       pause, 10 ms to 1 s): a bin is busy with more than twice the median and at least 3 messages more.
+
+     So the record starts where the activity starts, even before the first message the rule counted. A pause longer
+     than the one you set (30 s by default) starts a new salvo; a rule match outside any burst keeps its own stretch
+     (first to last counted message), and bursts without a rule match are not saved. Each record starts the seconds
+     you set *before* the salvo (60) and ends the seconds *after* it (60), inside the capture; salvos whose margins
+     overlap become one record. Each record is tagged only with the rules that had a counted message in it. A file
+     with three launches gives three records, each starting just before its own activity.
+   - **The whole file**: one record, from the first message that counted for a matched rule to the end of the
+     capture.
+
+   (Event scans can instead save the parts with relevant data, whatever the rules: *Save relevant parts only*.
+   The API still accepts `relevantPartsOnly` for auto-tagging runs.)
 5. **Start**. Local files are uploaded first (two at a time), then the run is queued. The run page
    opens.
 
@@ -75,7 +92,8 @@ file. They are counted and shown with its statistics.
   port is taken from the connection's SYN. Without a SYN, and for UDP, the lower port of the pair is
   taken as the server port.
 - **Time range**: it starts at the first message that counted for a condition of a matched rule (so
-  the record begins where the interesting traffic begins) and ends at the end of the capture.
+  the record begins where the interesting traffic begins) and ends at the end of the capture (*The whole file*);
+  with *Each salvo*, each record covers its stretch and margins (see above).
 - **Tags**: every matched rule name is also added as a tag (created if missing), so the usual tag
   filters work.
 - **Statistics** (record card → *Message statistics*): ICD id, total messages, count per message type,

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { AutoTagCapabilities, TagJobSummary, TagRulesView } from '../../api/types';
 import { RulesPicker } from '../../components/autotag/RulesPicker';
+import { DEFAULT_SAVE_CHOICE, matchRangesOf, SaveChoice, saveChoiceValid } from '../../components/autotag/SaveChoice';
 import { SourcePicker, type Selection } from '../../components/autotag/SourcePicker';
 import { Icon } from '../../components/common/Icon';
 import { useI18n } from '../../i18n';
@@ -31,7 +32,7 @@ export function AutoTagPage() {
   const [ruleIds, setRuleIds] = useState<string[]>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [evaluateOnly, setEvaluateOnly] = useState(false);
-  const [relevantPartsOnly, setRelevantPartsOnly] = useState(false);
+  const [save, setSave] = useState(DEFAULT_SAVE_CHOICE);
   const [upload, setUpload] = useState<{ done: number; total: number } | null>(null);
   const [jobs, setJobs] = useState<TagJobSummary[]>([]);
   const categories = catalog.categories.filter((category) => category.icdId);
@@ -65,6 +66,7 @@ export function AutoTagPage() {
     fileCount === 0 && t('at.missingFiles'),
     overLimit && t('at.missingFewerFiles', { max: formatNumber(max) }),
     ruleIds.length === 0 && t('at.missingRules'),
+    !evaluateOnly && !saveChoiceValid(save) && t('at.missingSalvo'),
   ].filter(Boolean) as string[];
   const canStart = !busy && !upload && missing.length === 0;
 
@@ -72,7 +74,8 @@ export function AutoTagPage() {
     if (!selection) return;
     const local = selection.kind === 'LOCAL_FILES' || selection.kind === 'LOCAL_FOLDER';
     const job = await api.createTagJob({
-      categoryId, ruleIds, evaluateOnly, kind: selection.kind, createdBy: nickname, relevantPartsOnly,
+      categoryId, ruleIds, evaluateOnly, kind: selection.kind, createdBy: nickname,
+      matchRanges: evaluateOnly ? undefined : matchRangesOf(save) ?? undefined,
       files: local ? selection.local.map(({ file, path }) => ({ name: file.name, path, size: file.size })) : undefined,
       keys: selection.kind === 'ARCHIVE_FILES' ? selection.keys : undefined,
       folder: selection.folder, recursive: selection.recursive, fromUs: selection.fromUs, toUs: selection.toUs,
@@ -158,12 +161,7 @@ export function AutoTagPage() {
               <span><span className="strong">{t('at.evaluateOnly')}</span><span className="small muted">{t('at.evaluateOnlyHelp')}</span></span>
             </label>
           </div>
-          {!evaluateOnly && (
-            <label className="check-row" title={t('at.relevantPartsOnlyHelp')}>
-              <input type="checkbox" checked={relevantPartsOnly} onChange={(e) => setRelevantPartsOnly(e.target.checked)} />
-              <span><span className="strong">{t('at.relevantPartsOnly')}</span> <span className="small muted">{t('at.relevantPartsOnlyHelp')}</span></span>
-            </label>
-          )}
+          {!evaluateOnly && <SaveChoice value={save} onChange={setSave} />}
           {missing.length > 0
             ? <p className="small run-plan missing">{t('at.missingIntro')} {missing.join(' · ')}</p>
             : <p className="small run-plan">{t(evaluateOnly ? 'at.planEvaluate' : 'at.planSave',

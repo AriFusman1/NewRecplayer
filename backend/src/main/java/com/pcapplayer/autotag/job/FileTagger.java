@@ -1,8 +1,10 @@
 package com.pcapplayer.autotag.job;
 
 import com.pcapplayer.autotag.rules.CompiledRules;
+import com.pcapplayer.autotag.rules.MatchRange;
 import com.pcapplayer.autotag.rules.RuleMatchAnalyzer;
 import com.pcapplayer.autotag.rules.RuleOutcome;
+import com.pcapplayer.icd.analysis.ActivityAnalyzer;
 import com.pcapplayer.icd.analysis.IcdDetector;
 import com.pcapplayer.icd.analysis.MessageCountAnalyzer;
 import com.pcapplayer.icd.analysis.RelevanceAnalyzer;
@@ -33,7 +35,10 @@ import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
@@ -58,6 +63,13 @@ final class FileTagger {
     /** "Save relevant parts only": a part ends after 30 s without relevant data and gets 5 s on each side. */
     private static final long PART_GAP_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static final long PART_MARGIN_NANOS = TimeUnit.SECONDS.toNanos(5);
+    /** "Each salvo": messages are counted in bins of a tenth of the pause, between 10 ms and 1 s. */
+    private static final long MIN_BIN_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
+    private static final long MAX_BIN_NANOS = TimeUnit.SECONDS.toNanos(1);
+
+    /** One record to save when cutting by the rules' matches: epoch µs (both inclusive) and the rules matched in it. */
+    record MatchPart(long startUs, long endUs, List<String> rules) {
+    }
 
     /** Everything a job's files share. {@code icd} is null only in an event scan; {@code rules} is null there. */
     record Context(TagJob job, EConnectionMode mode, IcdDefinition icd, CompiledRules rules, JobFileSource source, Path workDir,
@@ -123,17 +135,22 @@ final class FileTagger {
         CaptureSummary summary = scanner.scan(opened.path());
         Set<Integer> ports = ServicePorts.find(opened.path(), context.mode(), settings);
         MessageCountAnalyzer counts = new MessageCountAnalyzer();
-        RuleMatchAnalyzer rules = new RuleMatchAnalyzer(context.rules(), context.live().cancelled::get);
+        MatchRanges matchRanges = context.job().matchRanges();
+        RuleMatchAnalyzer rules = new RuleMatchAnalyzer(context.rules(), context.live().cancelled::get,
+                matchRanges == null ? RuleMatchAnalyzer.DEFAULT_RANGE_GAP_NANOS : matchRanges.gapNanos());
         DecodedPortsAnalyzer decodedPorts = new DecodedPortsAnalyzer(context.mode());
-        RelevanceAnalyzer relevance = new RelevanceAnalyzer(new HashSet<>(icds.settingsOrEmpty(context.icd().id()).keepAliveOpcodes()));
+        Set<Long> keepAlives = new HashSet<>(icds.settingsOrEmpty(context.icd().id()).keepAliveOpcodes());
+        RelevanceAnalyzer relevance = new RelevanceAnalyzer(keepAlives);
+        ActivityAnalyzer activity = new ActivityAnalyzer(keepAlives, matchRanges == null ? MAX_BIN_NANOS
+                : Math.max(MIN_BIN_NANOS, Math.min(MAX_BIN_NANOS, matchRanges.gapNanos() / 10)));
         DecodeStats stats;
 
         if (ports.isEmpty()) {
-            stats = ScriptDecoder.decode(emptyScript(context.mode()), 0, context.icd(), counts, rules, decodedPorts, relevance);
+            stats = ScriptDecoder.decode(emptyScript(context.mode()), 0, context.icd(), counts, rules, decodedPorts, relevance, activity);
         } else {
             ExtractionFilter filter = ExtractionFilter.ofMicros(context.mode(), ports, null, summary.startUs(), summary.endUs());
             ReplayScript script = extractor.extract(opened.path(), filter).script();
-            stats = ScriptDecoder.decode(script, filter.startNanos(), context.icd(), counts, rules, decodedPorts, relevance);
+            stats = ScriptDecoder.decode(script, filter.startNanos(), context.icd(), counts, rules, decodedPorts, relevance, activity);
         }
         if (context.live().cancelled.get()) throw new CancellationException();
 
@@ -152,8 +169,10 @@ final class FileTagger {
         } else {
             TaggingStats tagging = new TaggingStats(context.icd().id(), stats.messages(), typeCounts, parseErrors, unknown,
                     outcome.matchedRules(), context.job().id(), clock.millis());
+            List<MatchPart> matchParts = matchRanges == null ? null
+                    : matchParts(outcome.ranges(), activity.bursts(matchRanges.gapNanos()), matchRanges, summary);
             RecordService.TaggedSave saved = save(context, opened, summary, decodedPorts.ports(), outcome, tagging,
-                    partsOf(context, relevance, summary.startUs(), summary.endUs()));
+                    matchParts == null ? partsOf(context, relevance, summary.startUs(), summary.endUs()) : null, matchParts);
             status = saved.updatedExisting() ? EFileStatus.MATCHED_EXISTING_UPDATED : EFileStatus.MATCHED_SAVED;
             recordIds = saved.recordIds();
         }
@@ -216,6 +235,46 @@ final class FileTagger {
                         TimeUnit.NANOSECONDS.toMicros(part.endNanos()))).toList();
     }
 
+    /**
+     * "Each salvo": each stretch where the rules matched, stretched to the activity bursts it touches (where the
+     * message graph rises above normal until it returns to it, {@link ActivityAnalyzer}), widened by the margins and
+     * kept inside the capture. Bursts without a match are left out. Salvos that overlap become one part with the
+     * rules of both.
+     */
+    static List<MatchPart> matchParts(List<MatchRange> ranges, List<ActivityAnalyzer.Burst> bursts, MatchRanges cut,
+                                      CaptureSummary summary) {
+        List<MatchRange> salvos = new ArrayList<>();
+
+        for (MatchRange range : ranges) {
+            long start = range.startNanos();
+            long end = range.endNanos();
+
+            for (ActivityAnalyzer.Burst burst : bursts) {
+                if (burst.endNanos() < range.startNanos() || burst.startNanos() > range.endNanos()) continue;
+                start = Math.min(start, burst.startNanos());
+                end = Math.max(end, burst.endNanos());
+            }
+            salvos.add(new MatchRange(start, end, range.rules()));
+        }
+        salvos.sort(Comparator.comparingLong(MatchRange::startNanos));
+        List<MatchPart> parts = new ArrayList<>();
+
+        for (MatchRange range : salvos) {
+            long startUs = Math.max(summary.startUs(), TimeUnit.NANOSECONDS.toMicros(range.startNanos() - cut.beforeNanos()));
+            long endUs = Math.min(summary.endUs(), TimeUnit.NANOSECONDS.toMicros(range.endNanos() + cut.afterNanos()));
+            MatchPart last = parts.isEmpty() ? null : parts.get(parts.size() - 1);
+
+            if (last != null && startUs <= last.endUs()) {
+                Set<String> rules = new LinkedHashSet<>(last.rules());
+                rules.addAll(range.rules());
+                parts.set(parts.size() - 1, new MatchPart(last.startUs(), Math.max(last.endUs(), endUs), List.copyOf(rules)));
+            } else {
+                parts.add(new MatchPart(startUs, endUs, range.rules()));
+            }
+        }
+        return parts;
+    }
+
     private static FileResult scanResult(int index, JobInput input, OpenedPcap opened, EFileStatus status, String icdId,
                                          DecodeStats stats, List<RelevanceAnalyzer.TypeCount> counts) {
         return new FileResult(index, input.name(), input.path(), input.size(), opened.gzipped(), status,
@@ -230,15 +289,27 @@ final class FileTagger {
 
     /**
      * The record covers the service ports where ICD messages were decoded, from the first message
-     * that counted for a matched rule to the end of the capture.
+     * that counted for a matched rule to the end of the capture; or one record per part ({@code parts}, relevant
+     * parts) or per stretch where the rules matched ({@code matchParts}, each tagged with its own rules).
      */
     private RecordService.TaggedSave save(Context context, OpenedPcap opened, CaptureSummary summary, List<Integer> ports,
-                                          RuleOutcome outcome, TaggingStats tagging, List<RecordService.PartRange> parts) {
+                                          RuleOutcome outcome, TaggingStats tagging, List<RecordService.PartRange> parts,
+                                          List<MatchPart> matchParts) {
         long startUs = Math.max(summary.startUs(), TimeUnit.NANOSECONDS.toMicros(outcome.firstMatchNanos()));
         String description = "Auto-tagged: " + String.join(", ", outcome.matchedRules());
 
         synchronized (saveLock) {
             List<String> tagIds = taxonomy.ensureTags(outcome.matchedRules());
+
+            if (matchParts != null) {
+                List<RecordService.PartRange> ranges = new ArrayList<>();
+
+                for (MatchPart part : matchParts) {
+                    ranges.add(new RecordService.PartRange(part.startUs(), part.endUs(), taxonomy.ensureTags(part.rules()),
+                            "Auto-tagged: " + String.join(", ", part.rules())));
+                }
+                parts = ranges;
+            }
             RecordService.TaggedCapture capture = new RecordService.TaggedCapture(opened.path(), opened.name(), opened.size(), opened.sha256(),
                     summary, context.job().categoryId(), ports, startUs, summary.endUs(), description, tagIds, tagging,
                     context.job().createdBy(), context.icd().id());

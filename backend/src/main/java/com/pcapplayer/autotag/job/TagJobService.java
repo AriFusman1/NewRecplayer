@@ -74,11 +74,21 @@ public class TagJobService {
      * @param relevantPartsOnly save each matched file as one record per part with relevant data (null = no)
      * @param fileNameTimePattern for an archive folder: how to read capture times from file names ({@link FileNameTime});
      *                            null = the configured pattern, blank = none (S3 LastModified)
+     * @param matchRanges one record per stretch where the rules matched (auto-tagging only; not with relevantPartsOnly)
      */
     public record CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
                                 List<JobInput> files, List<String> keys, String folder, boolean recursive, Long fromUs, Long toUs,
                                 String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs, Boolean relevantPartsOnly,
-                                String fileNameTimePattern) {
+                                String fileNameTimePattern, MatchRanges matchRanges) {
+
+        /** Without cutting by the rules' matches. */
+        public CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
+                             List<JobInput> files, List<String> keys, String folder, boolean recursive, Long fromUs, Long toUs,
+                             String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs, Boolean relevantPartsOnly,
+                             String fileNameTimePattern) {
+            this(categoryId, ruleIds, evaluateOnly, kind, files, keys, folder, recursive, fromUs, toUs, createdBy, purpose,
+                    eventFromUs, eventToUs, relevantPartsOnly, fileNameTimePattern, null);
+        }
 
         /** With the configured file-name pattern. */
         public CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
@@ -152,6 +162,7 @@ public class TagJobService {
         if (category == null) throw ApiException.notFound("Category");
         EJobPurpose purpose = request.purposeOrTag();
         EventScan event = purpose == EJobPurpose.EVENT_SCAN ? eventScanOf(request) : null;
+        checkMatchRanges(request, event);
         // an event scan needs no rules, and without a category ICD it detects each file's ICD
         IcdDefinition icd = event != null ? catalog.icds().find(category.icdId()) : icdOf(category);
         List<TagRule> rules = event != null ? List.of()
@@ -170,7 +181,8 @@ public class TagJobService {
         ETagJobStatus status = request.kind().local() ? ETagJobStatus.UPLOADING : ETagJobStatus.PENDING;
         TagJob job = new TagJob(UUID.randomUUID().toString(), category.id(), category.name(), icd == null ? null : icd.id(), source,
                 rules, event == null && request.evaluateOnly(), Strings.trimToEmpty(request.createdBy()), status, null, 0, bytes, 0,
-                clock.millis(), 0, 0, inputs, List.of(), purpose, event, cluster.podId(), Boolean.TRUE.equals(request.relevantPartsOnly()));
+                clock.millis(), 0, 0, inputs, List.of(), purpose, event, cluster.podId(), Boolean.TRUE.equals(request.relevantPartsOnly()),
+                request.matchRanges());
         LiveJob liveJob = new LiveJob(job, jobsDir.resolve(job.id()));
 
         try {
@@ -393,6 +405,17 @@ public class TagJobService {
     }
 
     /** The event's range; an event scan reads the archive only (local files go through the Upload page). */
+    /** Cutting by the rules' matches: valid margins and gap, auto-tagging only, and not with relevant parts. */
+    private static void checkMatchRanges(CreateRequest request, EventScan event) {
+        MatchRanges ranges = request.matchRanges();
+        if (ranges == null) return;
+
+        if (!ranges.valid() || event != null || Boolean.TRUE.equals(request.relevantPartsOnly())) {
+            throw ApiException.badRequest("INVALID_MATCH_RANGES",
+                    "Margins must be 0 to 3600 seconds and the gap above 0, in an auto-tagging run without relevant parts");
+        }
+    }
+
     private static EventScan eventScanOf(CreateRequest request) {
         if (request.kind().local()) throw ApiException.unprocessable("EVENT_SCAN_ARCHIVE_ONLY", "An event scan reads archive files");
         if (request.eventFromUs() == null || request.eventToUs() == null) {

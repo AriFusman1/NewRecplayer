@@ -807,6 +807,22 @@ export const en = {
   'nav.settings': 'Settings',
   'player.moreFilters': 'More filters',
   'player.moreFiltersActive': 'More filters ({n} active)',
+  'at.cutTitle': 'What to save from each matched file',
+  'at.cutWhole': 'The whole file',
+  'at.cutWholeHelp': 'One record per file, from the first message that counted for a matched rule to the end of the capture.',
+  'err.INVALID_MATCH_RANGES': 'The margins must be 0 to 3600 seconds and the pause above 0 (up to 3600).',
+  'at.cutSalvo': 'Each salvo',
+  'at.salvoStart': 'Start',
+  'at.salvoBefore': 'seconds before the salvo starts and end',
+  'at.salvoAfter': 'seconds after it ends.',
+  'at.salvoPause': 'A pause of more than',
+  'at.salvoPauseEnd': 'seconds starts a new salvo.',
+  'at.drawingFile': 'file',
+  'at.drawingSaved': 'saved',
+  'at.drawingPart': 'part {n}',
+  'at.drawingRecord': 'record',
+  'at.missingSalvo': 'fix the seconds (0 to 3600, the pause above 0)',
+  'at.salvoHelp': 'A salvo is where the message graph rises above normal around a rule match, until it returns to normal: messages that are not keep-alives, or more messages than usual when the ICD has no keep-alive types.',
 } as const;
 
 export type MessageKey = keyof typeof en;

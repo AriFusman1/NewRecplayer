@@ -141,6 +141,39 @@ class RuleMatchAnalyzerTest {
     }
 
     @Test
+    void rangesAreTheStretchesOfMatchedRulesWithTheirOwnRules() {
+        TagRule air = rule("air", RuleCondition.fields(2, 2, predicate("targets[*].kind", EOperator.EQ, RuleValue.enumName("AIR"))));
+        TagRule surface = rule("surface", RuleCondition.fields(2, 1,
+                predicate("targets[*].kind", EOperator.EQ, RuleValue.enumName("SURFACE"))));
+        TagRule manyStatuses = rule("many statuses", RuleCondition.count(1, 10)); // does not match
+        List<TagRule> rules = List.of(air, surface, manyStatuses);
+        List<DecodedMessage> messages = List.of(
+                track(1_000, new byte[]{AIR}, new int[]{1}), track(2_000, new byte[]{AIR}, new int[]{1}),
+                status(50_000), // between the stretches; its rule did not match, so it joins nothing
+                track(100_000, new byte[]{AIR}, new int[]{1}), track(101_000, new byte[]{SURFACE}, new int[]{1}));
+        RuleMatchAnalyzer analyzer = new RuleMatchAnalyzer(CompiledRules.compile(checked(rules), TREE, 1e-6), () -> false, 10_000);
+        messages.forEach(analyzer::onMessage);
+        analyzer.onEnd(null);
+
+        assertEquals(List.of(new MatchRange(1_000, 2_000, List.of("air")), new MatchRange(100_000, 101_000, List.of("air", "surface"))),
+                analyzer.outcome().ranges());
+    }
+
+    @Test
+    void aLargeGapMakesOneRangeAndNoMatchMakesNone() {
+        TagRule air = rule("air", RuleCondition.fields(2, 1, predicate("targets[*].kind", EOperator.EQ, RuleValue.enumName("AIR"))));
+        RuleMatchAnalyzer wide = new RuleMatchAnalyzer(CompiledRules.compile(checked(List.of(air)), TREE, 1e-6), () -> false, 1_000_000);
+        List.of(track(1_000, new byte[]{AIR}, new int[]{1}), track(500_000, new byte[]{AIR}, new int[]{1})).forEach(wide::onMessage);
+
+        assertEquals(List.of(new MatchRange(1_000, 500_000, List.of("air"))), wide.outcome().ranges());
+        assertEquals(List.of(), run(List.of(air), List.of(status(1))).ranges());
+    }
+
+    private static List<TagRule> checked(List<TagRule> rules) {
+        return rules.stream().map(rule -> RuleValidator.check(rule, TREE).rule()).toList();
+    }
+
+    @Test
     void worksOnMessagesFromTheRealDecoder() {
         byte[] trackBytes = SampleIcdMessages.track(1, 0, 0, 0, 0,
                 new TargetValues(7, 1f, 2f, (short) 3000, 0, SURFACE), new TargetValues(8, 1f, 2f, (short) 10, 0, AIR));

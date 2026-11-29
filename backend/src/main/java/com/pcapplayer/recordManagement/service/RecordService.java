@@ -372,8 +372,18 @@ public class RecordService {
         }
     }
 
-    /** One part of a capture to save as its own record, epoch µs (both inclusive). */
-    public record PartRange(long startUs, long endUs) {
+    /**
+     * One part of a capture to save as its own record, epoch µs (both inclusive).
+     *
+     * @param tagIds      the part's tags; null = the capture's
+     * @param description the part's description; null = the capture's
+     */
+    public record PartRange(long startUs, long endUs, List<String> tagIds, String description) {
+
+        /** With the capture's tags and description. */
+        public PartRange(long startUs, long endUs) {
+            this(startUs, endUs, null, null);
+        }
     }
 
     /**
@@ -394,7 +404,8 @@ public class RecordService {
         for (int i = 1; i < parts.size(); i++) {
             PartRange part = parts.get(i);
             CreateRequest request = new CreateRequest(null, firstRecord.fileId(), recordName(partName(capture.name(), i + 1)),
-                    capture.description(), capture.categoryId(), capture.tagIds(), capture.ports(), null, part.startUs(), part.endUs(),
+                    part.description() == null ? capture.description() : part.description(), capture.categoryId(),
+                    part.tagIds() == null ? capture.tagIds() : part.tagIds(), capture.ports(), null, part.startUs(), part.endUs(),
                     capture.createdBy(), "NEW_NAME", capture.icdId());
             ids.add(create(request, capture.tagging()).id());
         }
@@ -403,8 +414,8 @@ public class RecordService {
 
     private static TaggedCapture withRange(TaggedCapture capture, PartRange part, String name) {
         return new TaggedCapture(capture.pcap(), name, capture.size(), capture.sha256(), capture.summary(), capture.categoryId(),
-                capture.ports(), part.startUs(), part.endUs(), capture.description(), capture.tagIds(), capture.tagging(),
-                capture.createdBy(), capture.icdId());
+                capture.ports(), part.startUs(), part.endUs(), part.description() == null ? capture.description() : part.description(),
+                part.tagIds() == null ? capture.tagIds() : part.tagIds(), capture.tagging(), capture.createdBy(), capture.icdId());
     }
 
     /** "capture.pcap", 2 → "capture (part 2).pcap" (the extension is dropped later). */

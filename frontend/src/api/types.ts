@@ -649,6 +649,15 @@ export interface CreateTagJob {
   relevantPartsOnly?: boolean;
   /** Archive folder: how capture times are written in file names; undefined = the configured one, '' = S3 LastModified. */
   fileNameTimePattern?: string;
+  /** One record per stretch where the rules matched (not with relevantPartsOnly). */
+  matchRanges?: MatchRanges;
+}
+
+/** "Where the rules matched": margins before and after each stretch, and the pause that starts a new one (seconds). */
+export interface MatchRanges {
+  beforeSeconds: number;
+  afterSeconds: number;
+  gapSeconds: number;
 }
 
 export interface ArchiveObject {

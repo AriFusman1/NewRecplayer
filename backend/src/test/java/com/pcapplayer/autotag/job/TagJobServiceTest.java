@@ -14,6 +14,7 @@ import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.model.Tag;
 import com.pcapplayer.recordManagement.repository.CatalogRepository;
+import com.pcapplayer.recordManagement.service.IcdService;
 import com.pcapplayer.testSupport.CaptureFiles;
 import com.pcapplayer.testSupport.Gzip;
 import com.pcapplayer.testSupport.SampleIcdMessages;
@@ -287,6 +288,85 @@ class TagJobServiceTest {
         assertEquals(ETagJobStatus.FAILED, job.status());
         assertEquals(TagJobService.INTERRUPTED, job.failureReason());
         assertFalse(Files.exists(work.resolve("tagjobs")));
+    }
+
+    @Test
+    void cuttingByMatchesSavesOneRecordPerStretchWithItsOwnRules() throws Exception {
+        String surfaceRule = test.catalog.tagRules().create(category.id(), new TagRule(null, "Surface traffic", List.of(RuleCondition.fields(2, 5,
+                new FieldPredicate("targets[*].kind", EOperator.EQ, List.of(RuleValue.enumName("SURFACE"))))))).id();
+        // messages 1 ms apart: 12 AIR tracks (0-11), 20 statuses (12-31), 12 AIR + 6 SURFACE tracks (32-49)
+        byte[][] messages = concat(concat(tracks(12, AIR, 1), statuses(20)), concat(tracks(12, AIR, 5), tracks(6, SURFACE, 6)));
+        archive.put("salvos/two.pcap", tcpCapture(dir, messages), 1);
+        TagJobService jobs = service(500, 1);
+        MatchRanges cut = new MatchRanges(0.002, 0.002, 0.005);
+
+        TagJob job = await(jobs, jobs.create(new TagJobService.CreateRequest(category.id(), List.of(ruleId, surfaceRule), false,
+                ESourceKind.ARCHIVE_FOLDER, null, null, "salvos", false, null, null, "tester", null, null, null, null, null, cut)).id());
+
+        FileResult result = byName(job).get("two.pcap");
+        assertEquals(EFileStatus.MATCHED_SAVED, result.status());
+        assertEquals(List.of(RULE, "Surface traffic"), result.matchedRules());
+        assertEquals(2, result.recordIds().size(), "two stretches, 20 ms apart, with a 5 ms gap");
+        Record first = test.repo.record(result.recordIds().get(0));
+        Record second = test.repo.record(result.recordIds().get(1));
+        assertEquals(first.fileId(), second.fileId(), "one stored file");
+        assertEquals("two (part 1)", first.name());
+        assertEquals(micros(TaggingCaptures.messageNanos(0) - 2_000_000), first.startUs(), "2 ms before the first AIR track");
+        assertEquals(micros(TaggingCaptures.messageNanos(11) + 2_000_000), first.endUs(), "2 ms after the last one");
+        assertEquals(micros(TaggingCaptures.messageNanos(32) - 2_000_000), second.startUs());
+        assertEquals(micros(TaggingCaptures.messageNanos(49)), second.endUs(), "kept inside the capture");
+        assertEquals(List.of(tagId(RULE)), first.tagIds(), "only the AIR rule matched in the first stretch");
+        assertEquals(List.of(tagId(RULE), tagId("Surface traffic")), second.tagIds());
+        assertEquals("Auto-tagged: " + RULE, first.description());
+        assertEquals(cut, test.repo.tagJob(job.id()).matchRanges(), "stored with the job");
+    }
+
+    @Test
+    void aSalvoStartsWhereTheActivityRisesNotAtTheFirstMatch() throws Exception {
+        test.catalog.icds().saveSettings("sample-v1", new IcdService.SettingsRequest(null, null, List.of(1L), null, null)); // statuses
+        String surfaceRule = test.catalog.tagRules().create(category.id(), new TagRule(null, "Surface traffic", List.of(RuleCondition.fields(2, 5,
+                new FieldPredicate("targets[*].kind", EOperator.EQ, List.of(RuleValue.enumName("SURFACE"))))))).id();
+        // keep-alives (0-9), AIR tracks (10-17: the activity rises), SURFACE tracks (18-23: the rule), keep-alives (24-33)
+        byte[][] messages = concat(concat(statuses(10), tracks(8, AIR, 7)), concat(tracks(6, SURFACE, 8), statuses(10)));
+        archive.put("burst/one.pcap", tcpCapture(dir, messages), 1);
+        TagJobService jobs = service(500, 1);
+
+        TagJob job = await(jobs, jobs.create(new TagJobService.CreateRequest(category.id(), List.of(surfaceRule), false,
+                ESourceKind.ARCHIVE_FOLDER, null, null, "burst", false, null, null, "tester", null, null, null, null, null,
+                new MatchRanges(0, 0, 0.005))).id());
+
+        FileResult result = byName(job).get("one.pcap");
+        assertEquals(1, result.recordIds().size());
+        Record record = test.repo.record(result.recordIds().get(0));
+        assertEquals(micros(TaggingCaptures.messageNanos(10)), record.startUs(), "where the first non-keep-alive message is");
+        assertEquals(micros(TaggingCaptures.messageNanos(23)), record.endUs(), "where the graph is back to keep-alives only");
+    }
+
+    @Test
+    void cuttingByMatchesIsCheckedWhenTheJobIsCreated() {
+        TagJobService jobs = service(500, 1);
+        MatchRanges good = new MatchRanges(5, 30, 30);
+
+        for (TagJobService.CreateRequest request : List.of(
+                matchRequest(new MatchRanges(5, 30, 0), false, null),
+                matchRequest(new MatchRanges(-1, 30, 30), false, null),
+                matchRequest(good, true, null),
+                matchRequest(good, false, EJobPurpose.EVENT_SCAN))) {
+            assertEquals("INVALID_MATCH_RANGES", assertThrows(ApiException.class, () -> jobs.create(request)).code(), request.toString());
+        }
+    }
+
+    private TagJobService.CreateRequest matchRequest(MatchRanges ranges, boolean relevantParts, EJobPurpose purpose) {
+        return new TagJobService.CreateRequest(category.id(), List.of(ruleId), false, ESourceKind.ARCHIVE_FOLDER, null, null, "x", false,
+                null, null, "tester", purpose, purpose == null ? null : 1L, purpose == null ? null : 2L, relevantParts, null, ranges);
+    }
+
+    private String tagId(String name) {
+        return test.repo.tags().stream().filter(tag -> tag.name().equals(name)).findFirst().orElseThrow().id();
+    }
+
+    private static long micros(long nanos) {
+        return TimeUnit.NANOSECONDS.toMicros(nanos);
     }
 
     @Test
