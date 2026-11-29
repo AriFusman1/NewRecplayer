@@ -758,6 +758,23 @@ export const en = {
   'ev.noRecordsLeft': 'No records left: add some, or delete the event.',
   'ev.addFromRange': 'Add records from the event\'s time',
   'ev.nothingToAdd': 'No other record overlaps the event\'s time.',
+  'parts.title': 'Relevant parts',
+  'parts.help': 'Find the parts of this capture with messages that are not keep-alives of the ICD (set on the ICDs page). Use one as the range, or save one record per part.',
+  'parts.gap': 'Part ends after (s) without data',
+  'parts.margin': 'Margin (s)',
+  'parts.find': 'Find relevant parts',
+  'parts.needPorts': 'Choose the category and ports first.',
+  'parts.summary': '{n} parts · {relevant} relevant messages, {keepAlive} keep-alives',
+  'parts.detected': 'ICD detected: {icd}',
+  'parts.part': 'part {n}',
+  'parts.relevant': '{n} relevant',
+  'parts.useRange': 'Use as range',
+  'parts.save': 'Save {n} records (one per part)',
+  'parts.needName': 'Give a name first.',
+  'parts.saved': '{n} records saved',
+  'at.relevantPartsOnly': 'Save relevant parts only',
+  'at.relevantPartsOnlyHelp': 'Each matched file becomes one record per part with relevant data (not keep-alives), instead of one record of the whole file.',
+  'err.NO_ICD_FITS': 'No ICD decodes this recording.',
 } as const;
 
 export type MessageKey = keyof typeof en;

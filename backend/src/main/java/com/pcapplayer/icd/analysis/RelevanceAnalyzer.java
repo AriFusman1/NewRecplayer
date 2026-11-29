@@ -23,6 +23,7 @@ public final class RelevanceAnalyzer implements MessageAnalyzer {
     private final Map<Long, TypeCount> counts = new TreeMap<>();
     private long relevant;
     private long keepAlive;
+    private final List<Long> relevantTimes = new ArrayList<>();
     private long firstRelevantNanos = Long.MAX_VALUE;
     private long lastRelevantNanos = Long.MIN_VALUE;
 
@@ -41,6 +42,7 @@ public final class RelevanceAnalyzer implements MessageAnalyzer {
             return;
         }
         relevant++;
+        relevantTimes.add(message.captureTsNanos());
         firstRelevantNanos = Math.min(firstRelevantNanos, message.captureTsNanos());
         lastRelevantNanos = Math.max(lastRelevantNanos, message.captureTsNanos());
     }
@@ -64,6 +66,16 @@ public final class RelevanceAnalyzer implements MessageAnalyzer {
 
     public long lastRelevantNanos() {
         return lastRelevantNanos;
+    }
+
+    /** Capture times of the relevant messages, in the order they were decoded. */
+    public List<Long> relevantTimes() {
+        return List.copyOf(relevantTimes);
+    }
+
+    /** The parts of the recording that hold relevant data ({@link RelevantParts}). */
+    public List<RelevantParts.Part> parts(long gapNanos, long marginNanos, long minLengthNanos, long rangeStart, long rangeEnd) {
+        return RelevantParts.split(relevantTimes, gapNanos, marginNanos, minLengthNanos, rangeStart, rangeEnd);
     }
 
     /** Sorted by opcode. */

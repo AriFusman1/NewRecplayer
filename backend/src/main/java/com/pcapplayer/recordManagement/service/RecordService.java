@@ -10,6 +10,7 @@ import com.pcapplayer.pcapProcessing.extract.ExtractionFilter;
 import com.pcapplayer.pcapProcessing.extract.ExtractionResult;
 import com.pcapplayer.pcapProcessing.script.EConnectionMode;
 import com.pcapplayer.pcapProcessing.script.Histogram;
+import com.pcapplayer.pcapProcessing.script.ReplayScript;
 import com.pcapplayer.pcapProcessing.summary.CaptureSummary;
 import com.pcapplayer.persistence.FileCache;
 import com.pcapplayer.recordManagement.model.Category;
@@ -228,6 +229,24 @@ public class RecordService {
         return new Computed(stats, extraction.messageCount() == 0 && extraction.otherProtocolPackets() > 0);
     }
 
+    /**
+     * The script a draft would play (its file, category mode, ports, IP filter and range), for analysing it before it
+     * is saved. The range is clamped to the capture.
+     */
+    ReplayScript draftScript(Draft draft) {
+        Source source = sourceOf(draft);
+        Category category = catalog.requireCategory(draft.categoryId());
+        Integer ip = Strings.isBlank(draft.ip()) ? null : Ipv4Packet.parseIp(draft.ip());
+        TimeRange range = checkRange(source.summary(), draft.startUs(), draft.endUs(), new ArrayList<>());
+        ExtractionFilter filter = ExtractionFilter.ofMicros(category.mode(), draft.ports(), ip, range.startUs(), range.endUs());
+
+        try {
+            return extractor.extract(source.sha256(), source.path(), filter).script();
+        } catch (IOException e) {
+            throw ApiException.unprocessable("INVALID_FILE", ApiException.reason(e), "Cannot read capture");
+        }
+    }
+
     private Source sourceOf(Draft draft) {
         if (!Strings.isBlank(draft.uploadId())) {
             UploadService.Upload upload = uploads.get(draft.uploadId());
@@ -351,6 +370,48 @@ public class RecordService {
         } finally {
             uploads.discard(upload.id()); // nothing to do once stored; deletes the file if saving failed
         }
+    }
+
+    /** One part of a capture to save as its own record, epoch µs (both inclusive). */
+    public record PartRange(long startUs, long endUs) {
+    }
+
+    /**
+     * Saves a matched capture as one record per part ("name (part 1)", "name (part 2)", ...). The capture is stored
+     * once and every part's record uses it. When records of this category already use the same content, they are
+     * updated as in {@link #saveTagged} and no part records are made. One part (or none) is {@link #saveTagged}.
+     */
+    public TaggedSave saveTaggedParts(TaggedCapture capture, List<PartRange> parts) {
+        if (parts.size() <= 1) {
+            PartRange only = parts.isEmpty() ? new PartRange(capture.startUs(), capture.endUs()) : parts.get(0);
+            return saveTagged(withRange(capture, only, capture.name()));
+        }
+        TaggedSave first = saveTagged(withRange(capture, parts.get(0), partName(capture.name(), 1)));
+        if (first.updatedExisting()) return first;
+        Record firstRecord = repo.record(first.recordIds().get(0));
+        List<String> ids = new ArrayList<>(first.recordIds());
+
+        for (int i = 1; i < parts.size(); i++) {
+            PartRange part = parts.get(i);
+            CreateRequest request = new CreateRequest(null, firstRecord.fileId(), recordName(partName(capture.name(), i + 1)),
+                    capture.description(), capture.categoryId(), capture.tagIds(), capture.ports(), null, part.startUs(), part.endUs(),
+                    capture.createdBy(), "NEW_NAME", capture.icdId());
+            ids.add(create(request, capture.tagging()).id());
+        }
+        return new TaggedSave(false, ids);
+    }
+
+    private static TaggedCapture withRange(TaggedCapture capture, PartRange part, String name) {
+        return new TaggedCapture(capture.pcap(), name, capture.size(), capture.sha256(), capture.summary(), capture.categoryId(),
+                capture.ports(), part.startUs(), part.endUs(), capture.description(), capture.tagIds(), capture.tagging(),
+                capture.createdBy(), capture.icdId());
+    }
+
+    /** "capture.pcap", 2 → "capture (part 2).pcap" (the extension is dropped later). */
+    private static String partName(String fileName, int part) {
+        int dot = fileName.lastIndexOf('.');
+        String base = dot > 0 ? fileName.substring(0, dot) : fileName;
+        return base + " (part " + part + ")" + (dot > 0 ? fileName.substring(dot) : "");
     }
 
     /** "capture.pcap" → "capture". */

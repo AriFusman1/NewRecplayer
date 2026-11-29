@@ -43,6 +43,7 @@ export function EventBuilder({ archiveConfigured, onSaved }: { archiveConfigured
   const [prefix, setPrefix] = useState('');
   const [archiveCategory, setArchiveCategory] = useState('');
   const [scan, setScan] = useState<TagJob | null>(null);
+  const [scanParts, setScanParts] = useState(false);
   const runRef = useRef(run);
   runRef.current = run;
 
@@ -69,7 +70,7 @@ export function EventBuilder({ archiveConfigured, onSaved }: { archiveConfigured
     if (!rangeOk || !archiveCategory) return;
     void run(async () => setScan(await api.createTagJob({
       categoryId: archiveCategory, ruleIds: [], evaluateOnly: false, kind: 'ARCHIVE_FOLDER', folder: prefix, recursive: true,
-      createdBy: nickname, purpose: 'EVENT_SCAN', eventFromUs: fromUs!, eventToUs: toUs!,
+      createdBy: nickname, purpose: 'EVENT_SCAN', eventFromUs: fromUs!, eventToUs: toUs!, relevantPartsOnly: scanParts,
     })));
   };
 
@@ -135,6 +136,10 @@ export function EventBuilder({ archiveConfigured, onSaved }: { archiveConfigured
               <p className="small muted" style={{ margin: 0 }}>{t('ev.archiveFolder', { folder: prefix || '/' })}</p>
               <CategorySelect value={archiveCategory} onChange={setArchiveCategory} />
               <span className="hint small muted">{t('ev.archiveCategoryHelp')}</span>
+              <label className="check-row" title={t('at.relevantPartsOnlyHelp')}>
+                <input type="checkbox" checked={scanParts} onChange={(e) => setScanParts(e.target.checked)} />
+                <span className="small">{t('at.relevantPartsOnly')}</span>
+              </label>
               <div className="row wrap">
                 <button className="btn" disabled={!rangeOk || !archiveCategory || busy || scanning} onClick={startScan}>
                   <Icon name="folder" size={14} />{t('ev.scan')}</button>

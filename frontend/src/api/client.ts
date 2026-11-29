@@ -2,7 +2,7 @@ import type {
   Catalog, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
   Session, Tag, UploadResult, IcdSummary, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
   DecodeReport, TagRule, TagRulesView, TagJob, TagJobSummary, CreateTagJob, ArchiveFolder, ArchivePreview,
-  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, EventSearchResult, CreateEvent, PcapEvent,
+  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, CreateEvent, PcapEvent,
 } from './types';
 
 /** An error answer from the backend: `code` is translated by the UI. */
@@ -190,6 +190,10 @@ export const api = {
   archivePreview: (request: CreateTagJob) => call<ArchivePreview>('POST', '/api/archive/preview', request),
 
   tagJobs: (purpose: JobPurpose = 'TAG') => call<TagJobSummary[]>('GET', `/api/tag-jobs?purpose=${purpose}`),
+
+  /** The parts of a draft (upload or file, category, ports, range) that hold relevant data. */
+  relevantParts: (draft: DraftBody & { fileId: string | null }, gapSeconds: number, marginSeconds: number) =>
+    call<RelevantPartsResult>('POST', '/api/relevant-parts', { draft, gapSeconds, marginSeconds }),
 
   /** Catalog records overlapping the range, each judged relevant or not with its ICD's keep-alive types. */
   searchEvent: (fromUs: number, toUs: number) => call<EventSearchResult>('POST', '/api/events/search', { fromUs, toUs }),

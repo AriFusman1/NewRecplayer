@@ -63,7 +63,7 @@ class TagJobClusterTest {
 
     private TagJob localJobOnA() {
         return a.create(new TagJobService.CreateRequest(category.id(), List.of(ruleId), false, ESourceKind.LOCAL_FILES,
-                List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "dana", null, null, null));
+                List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "dana", null, null, null, null));
     }
 
     @Test

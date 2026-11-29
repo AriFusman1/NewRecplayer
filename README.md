@@ -276,6 +276,10 @@ through to the backend on port 8080.
      a new one (name + mode) and selects it. In the tags field, type to filter; Enter or **+**
      selects the tag with that name, or creates it. An existing name is selected, not duplicated.
    - Check the preview on the right, then **Save record**.
+   - Or **Find relevant parts**: the parts of the capture with messages that are not keep-alives of the ICD
+     (relevant messages closer than 30 s form one part, with 5 s added on each side; both adjustable). Use a
+     part as the range, or **Save N records (one per part)**: the capture is stored once and each part is its own
+     record. Most sensor data is keep-alives, so this keeps only what is worth playing.
 
    The upload and the form are kept while you visit other pages (a dot on **Upload** shows one is
    open), so you can create a category or check another record and come back. Closing or reloading
@@ -949,6 +953,7 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `POST /api/tag-jobs/{id}/files/{index}` (raw body), `POST /api/tag-jobs/{id}/start`, `POST /api/tag-jobs/{id}/cancel` | upload a local file of an `UPLOADING` run, queue it once uploaded, cancel |
 | `POST /api/events/search`, `POST /api/events`, `PUT` / `DELETE /api/events/{id}` | events: records overlapping a range with their relevance, save, edit, delete (see [docs/events.md](docs/events.md)) |
 | `GET` / `PUT /api/icds/{id}/settings` | an ICD's `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
+| `POST /api/relevant-parts` | `{draft: {uploadId or fileId, categoryId, ports, ip, startUs, endUs}, icdId?, gapSeconds?, marginSeconds?, minSeconds?}` → the parts with relevant data |
 | `GET /api/records/track-counts` | record id → distinct tracks (values of the ICD's track ID field), cached per record |
 | `POST /api/records/icd`, `POST /api/records/detect-icd` | give records an ICD (`{recordIds, icdId}`, null = the category's) / find each record's ICD (`{recordIds, apply}`) |
 | `POST` / `PUT` / `DELETE /api/playlists[/{id}]` | saved playlists |

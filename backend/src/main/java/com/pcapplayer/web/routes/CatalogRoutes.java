@@ -8,6 +8,7 @@ import com.pcapplayer.recordManagement.service.CatalogService;
 import com.pcapplayer.recordManagement.service.PlaylistService;
 import com.pcapplayer.recordManagement.service.RecordDecodeService;
 import com.pcapplayer.recordManagement.service.RecordService;
+import com.pcapplayer.recordManagement.service.RelevantPartsService;
 import com.pcapplayer.recordManagement.service.TaxonomyService;
 import com.pcapplayer.web.Http;
 import io.vertx.ext.web.Router;
@@ -38,6 +39,8 @@ public final class CatalogRoutes {
         mountRecords(router, http, catalog.records(), cache);
         mountDecoding(router, http, catalog.decoding());
         router.get("/api/records/track-counts").handler(context -> http.blocking(context, () -> catalog.tracks().counts()));
+        router.post("/api/relevant-parts").handler(context -> http.blocking(context, () ->
+                catalog.relevantParts().find(Http.body(context, RelevantPartsService.Request.class))));
         mountTaxonomy(router, http, catalog.taxonomy());
         mountPlaylists(router, http, catalog.playlists());
     }

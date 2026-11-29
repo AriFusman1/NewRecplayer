@@ -203,7 +203,7 @@ public class IcdService {
     }
 
     /** The saved settings, or empty ones (no check that the ICD exists). */
-    IcdSettings settingsOrEmpty(String icdId) {
+    public IcdSettings settingsOrEmpty(String icdId) {
         IcdSettings settings = catalog.repo.icdSettings(icdId);
         return settings == null ? IcdSettings.empty(icdId) : settings;
     }

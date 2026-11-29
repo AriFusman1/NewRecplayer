@@ -55,6 +55,9 @@ import java.util.logging.Logger;
 final class FileTagger {
 
     private static final Logger LOG = Logger.getLogger(FileTagger.class.getName());
+    /** "Save relevant parts only": a part ends after 30 s without relevant data and gets 5 s on each side. */
+    private static final long PART_GAP_NANOS = TimeUnit.SECONDS.toNanos(30);
+    private static final long PART_MARGIN_NANOS = TimeUnit.SECONDS.toNanos(5);
 
     /** Everything a job's files share. {@code icd} is null only in an event scan; {@code rules} is null there. */
     record Context(TagJob job, EConnectionMode mode, IcdDefinition icd, CompiledRules rules, JobFileSource source, Path workDir,
@@ -122,14 +125,15 @@ final class FileTagger {
         MessageCountAnalyzer counts = new MessageCountAnalyzer();
         RuleMatchAnalyzer rules = new RuleMatchAnalyzer(context.rules(), context.live().cancelled::get);
         DecodedPortsAnalyzer decodedPorts = new DecodedPortsAnalyzer(context.mode());
+        RelevanceAnalyzer relevance = new RelevanceAnalyzer(new HashSet<>(icds.settingsOrEmpty(context.icd().id()).keepAliveOpcodes()));
         DecodeStats stats;
 
         if (ports.isEmpty()) {
-            stats = ScriptDecoder.decode(emptyScript(context.mode()), 0, context.icd(), counts, rules, decodedPorts);
+            stats = ScriptDecoder.decode(emptyScript(context.mode()), 0, context.icd(), counts, rules, decodedPorts, relevance);
         } else {
             ExtractionFilter filter = ExtractionFilter.ofMicros(context.mode(), ports, null, summary.startUs(), summary.endUs());
             ReplayScript script = extractor.extract(opened.path(), filter).script();
-            stats = ScriptDecoder.decode(script, filter.startNanos(), context.icd(), counts, rules, decodedPorts);
+            stats = ScriptDecoder.decode(script, filter.startNanos(), context.icd(), counts, rules, decodedPorts, relevance);
         }
         if (context.live().cancelled.get()) throw new CancellationException();
 
@@ -148,7 +152,8 @@ final class FileTagger {
         } else {
             TaggingStats tagging = new TaggingStats(context.icd().id(), stats.messages(), typeCounts, parseErrors, unknown,
                     outcome.matchedRules(), context.job().id(), clock.millis());
-            RecordService.TaggedSave saved = save(context, opened, summary, decodedPorts.ports(), outcome, tagging);
+            RecordService.TaggedSave saved = save(context, opened, summary, decodedPorts.ports(), outcome, tagging,
+                    partsOf(context, relevance, summary.startUs(), summary.endUs()));
             status = saved.updatedExisting() ? EFileStatus.MATCHED_EXISTING_UPDATED : EFileStatus.MATCHED_SAVED;
             recordIds = saved.recordIds();
         }
@@ -186,15 +191,29 @@ final class FileTagger {
 
         RecordService.TaggedSave saved;
 
+        List<RecordService.PartRange> parts = partsOf(context, relevance, startUs, endUs);
+
         synchronized (saveLock) {
-            saved = records.saveTagged(new RecordService.TaggedCapture(opened.path(), opened.name(), opened.size(), opened.sha256(),
+            RecordService.TaggedCapture capture = new RecordService.TaggedCapture(opened.path(), opened.name(), opened.size(), opened.sha256(),
                     summary, context.job().categoryId(), decodedPorts.ports(), startUs, endUs, "Event scan", List.of(), null,
-                    context.job().createdBy(), icd.id()));
+                    context.job().createdBy(), icd.id());
+            saved = parts == null ? records.saveTagged(capture) : records.saveTaggedParts(capture, parts);
         }
         EFileStatus status = saved.updatedExisting() ? EFileStatus.MATCHED_EXISTING_UPDATED : EFileStatus.MATCHED_SAVED;
         return new FileResult(index, input.name(), input.path(), input.size(), opened.gzipped(), status, stats.messages(),
                 typeCounts(relevance.counts()), stats.count(EDecodeProblem.PARSE_ERROR), stats.count(EDecodeProblem.UNKNOWN_OPCODE),
                 List.of(), saved.recordIds(), null, icd.id());
+    }
+
+    /**
+     * The parts with relevant data between {@code startUs} and {@code endUs}, when the job saves parts only (null
+     * otherwise: one record).
+     */
+    private static List<RecordService.PartRange> partsOf(Context context, RelevanceAnalyzer relevance, long startUs, long endUs) {
+        if (!context.job().relevantPartsOnly()) return null;
+        return relevance.parts(PART_GAP_NANOS, PART_MARGIN_NANOS, 0, TimeUnit.MICROSECONDS.toNanos(startUs), TimeUnit.MICROSECONDS.toNanos(endUs))
+                .stream().map(part -> new RecordService.PartRange(TimeUnit.NANOSECONDS.toMicros(part.startNanos()),
+                        TimeUnit.NANOSECONDS.toMicros(part.endNanos()))).toList();
     }
 
     private static FileResult scanResult(int index, JobInput input, OpenedPcap opened, EFileStatus status, String icdId,
@@ -214,15 +233,16 @@ final class FileTagger {
      * that counted for a matched rule to the end of the capture.
      */
     private RecordService.TaggedSave save(Context context, OpenedPcap opened, CaptureSummary summary, List<Integer> ports,
-                                          RuleOutcome outcome, TaggingStats tagging) {
+                                          RuleOutcome outcome, TaggingStats tagging, List<RecordService.PartRange> parts) {
         long startUs = Math.max(summary.startUs(), TimeUnit.NANOSECONDS.toMicros(outcome.firstMatchNanos()));
         String description = "Auto-tagged: " + String.join(", ", outcome.matchedRules());
 
         synchronized (saveLock) {
             List<String> tagIds = taxonomy.ensureTags(outcome.matchedRules());
-            return records.saveTagged(new RecordService.TaggedCapture(opened.path(), opened.name(), opened.size(), opened.sha256(),
+            RecordService.TaggedCapture capture = new RecordService.TaggedCapture(opened.path(), opened.name(), opened.size(), opened.sha256(),
                     summary, context.job().categoryId(), ports, startUs, summary.endUs(), description, tagIds, tagging,
-                    context.job().createdBy(), context.icd().id()));
+                    context.job().createdBy(), context.icd().id());
+            return parts == null ? records.saveTagged(capture) : records.saveTaggedParts(capture, parts);
         }
     }
 

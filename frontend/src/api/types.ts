@@ -172,6 +172,15 @@ export interface CreateEvent {
   createdBy: string;
 }
 
+/** The parts of an upload that hold relevant data. */
+export interface RelevantPartsResult {
+  icdId: string;
+  icdDetected: boolean;
+  parts: { startUs: number; endUs: number; relevantCount: number }[];
+  relevantCount: number;
+  keepAliveCount: number;
+}
+
 export interface IcdCandidate {
   icdId: string;
   icdName: string;
@@ -600,6 +609,8 @@ export interface CreateTagJob {
   purpose?: JobPurpose;
   eventFromUs?: number;
   eventToUs?: number;
+  /** Save each matched file as one record per part with relevant data. */
+  relevantPartsOnly?: boolean;
 }
 
 export interface ArchiveObject {

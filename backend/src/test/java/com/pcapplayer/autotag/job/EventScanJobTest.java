@@ -9,6 +9,7 @@ import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.service.IcdService;
 import com.pcapplayer.testSupport.CaptureFiles;
+import com.pcapplayer.testSupport.Frames;
 import com.pcapplayer.testSupport.SampleIcdMessages;
 import com.pcapplayer.testSupport.TestCatalog;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +17,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -103,20 +106,59 @@ class EventScanJobTest {
     }
 
     @Test
+    void relevantPartsOnlySavesOneRecordPerPart() throws Exception {
+        Category udp = test.catalog.icds().setCategoryIcd(test.catalog.taxonomy().createCategory("Sensors", EConnectionMode.UDP_SERVER).id(),
+                "sample-v1");
+        archive.put("parts/two-stretches.pcap", udpCapture(), START_US);
+        TagJobService.CreateRequest request = new TagJobService.CreateRequest(udp.id(), List.of(), false, ESourceKind.ARCHIVE_FOLDER, null, null,
+                "parts", true, null, null, "tester", EJobPurpose.EVENT_SCAN, START_US, START_US + 100 * SECOND_US, true);
+
+        TagJob job = await(jobs.create(request).id());
+
+        FileResult result = job.results().get(0);
+        assertEquals(EFileStatus.MATCHED_SAVED, result.status());
+        assertEquals(2, result.recordIds().size(), "two stretches a minute apart: two parts");
+        List<Record> saved = result.recordIds().stream().map(test.repo::record).toList();
+        assertEquals(List.of("two-stretches (part 1)", "two-stretches (part 2)"), saved.stream().map(Record::name).toList());
+        assertTrue(saved.get(0).endUs() < START_US + 10 * SECOND_US, "the first part ends soon after its stretch");
+        assertTrue(saved.get(1).startUs() > START_US + 50 * SECOND_US, "the second starts shortly before its stretch");
+        assertEquals(saved.get(0).fileId(), saved.get(1).fileId(), "the capture is stored once");
+    }
+
+    /** UDP to port 5100 for 70 s: a status every 5 s, tracks at 0-2 s and 60-62 s. */
+    private byte[] udpCapture() throws IOException {
+        List<CaptureFiles.Frame> frames = new ArrayList<>();
+        long start = START_NANOS;
+
+        for (int second = 0; second <= 70; second++) {
+            long at = start + second * 1_000_000_000L;
+            if (second % 5 == 0) frames.add(udpFrame(at, SampleIcdMessages.status(second, 0, 0)));
+            if (second <= 2 || (second >= 60 && second <= 62)) frames.add(udpFrame(at + 1000, SampleIcdMessages.track(second, 0, 0, 0, 0,
+                    new SampleIcdMessages.TargetValues(1, 32f, 34f, (short) 100, 0, (byte) 1))));
+        }
+        return Files.readAllBytes(CaptureFiles.writePcap(dir.resolve("two.pcap"), CaptureFiles.LINKTYPE_ETHERNET, frames));
+    }
+
+    private static CaptureFiles.Frame udpFrame(long atNanos, byte[] message) {
+        return new CaptureFiles.Frame(atNanos, Frames.ethernet(Frames.ipv4("10.0.0.30",
+                "10.0.0.10", Frames.PROTO_UDP, Frames.udp(40_000, 5100, message))));
+    }
+
+    @Test
     void anEventScanReadsTheArchiveOnly() {
         TagJobService.CreateRequest local = new TagJobService.CreateRequest(radar.id(), List.of(), false, ESourceKind.LOCAL_FILES,
                 List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "tester", EJobPurpose.EVENT_SCAN,
-                START_US, START_US);
+                START_US, START_US, null);
         assertEquals("EVENT_SCAN_ARCHIVE_ONLY", assertThrows(ApiException.class, () -> jobs.create(local)).code());
 
         TagJobService.CreateRequest noRange = new TagJobService.CreateRequest(radar.id(), List.of(), false, ESourceKind.ARCHIVE_FOLDER,
-                null, null, "sensors", true, null, null, "tester", EJobPurpose.EVENT_SCAN, null, null);
+                null, null, "sensors", true, null, null, "tester", EJobPurpose.EVENT_SCAN, null, null, null);
         assertEquals("TIME_REQUIRED", assertThrows(ApiException.class, () -> jobs.create(noRange)).code());
     }
 
     private static TagJobService.CreateRequest scan(Category category, long fromUs, long toUs) {
         return new TagJobService.CreateRequest(category.id(), List.of(), false, ESourceKind.ARCHIVE_FOLDER, null, null, "sensors", true,
-                null, null, "tester", EJobPurpose.EVENT_SCAN, fromUs, toUs);
+                null, null, "tester", EJobPurpose.EVENT_SCAN, fromUs, toUs, null);
     }
 
     private TagJob await(String id) throws InterruptedException {

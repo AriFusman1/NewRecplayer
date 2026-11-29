@@ -70,10 +70,11 @@ public class TagJobService {
      * @param fromUs time span start (epoch µs, inclusive); with toUs, for folder sources
      * @param purpose     null = TAG
      * @param eventFromUs for an event scan: the event's start (epoch µs); with eventToUs
+     * @param relevantPartsOnly save each matched file as one record per part with relevant data (null = no)
      */
     public record CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
                                 List<JobInput> files, List<String> keys, String folder, boolean recursive, Long fromUs, Long toUs,
-                                String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs) {
+                                String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs, Boolean relevantPartsOnly) {
 
         EJobPurpose purposeOrTag() {
             return purpose == null ? EJobPurpose.TAG : purpose;
@@ -157,7 +158,7 @@ public class TagJobService {
         ETagJobStatus status = request.kind().local() ? ETagJobStatus.UPLOADING : ETagJobStatus.PENDING;
         TagJob job = new TagJob(UUID.randomUUID().toString(), category.id(), category.name(), icd == null ? null : icd.id(), source,
                 rules, event == null && request.evaluateOnly(), Strings.trimToEmpty(request.createdBy()), status, null, 0, bytes, 0,
-                clock.millis(), 0, 0, inputs, List.of(), purpose, event, cluster.podId());
+                clock.millis(), 0, 0, inputs, List.of(), purpose, event, cluster.podId(), Boolean.TRUE.equals(request.relevantPartsOnly()));
         LiveJob liveJob = new LiveJob(job, jobsDir.resolve(job.id()));
 
         try {

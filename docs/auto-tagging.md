@@ -44,6 +44,9 @@ Open **Auto tagging** in the bottom bar.
      selection. Nothing is silently left out.
 3. **Rules**: tick the category's rules to use in this run, or create and edit them here.
 4. **Evaluate only**: tick it to run everything but **save nothing**, to try rules out.
+   **Save relevant parts only**: a matched file becomes one record per part with relevant data (messages that are
+   not keep-alives of the ICD; a part ends after 30 s without them and gets 5 s on each side), named
+   "name (part 1)", "name (part 2)", ..., instead of one record of the whole file. Event scans have the same option.
 5. **Start**. Local files are uploaded first (two at a time), then the run is queued. The run page
    opens.
 

@@ -31,6 +31,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
@@ -113,8 +114,8 @@ class ClusterTest {
         a.engine().stopAll("test");
         waitUntil("ended", () -> !a.engine().anyRunning());
 
-        assertEquals(0, count("replay_slots"));
-        assertEquals(0, count("replay_targets"));
+        // given back right after the replays leave the engine's list
+        waitUntil("slots and targets given back", () -> countQuietly("replay_slots") == 0 && countQuietly("replay_targets") == 0);
         assertEquals(4, started.size());
         b.engine().startGroup(waiting("b", MAX), "omer");
     }
@@ -140,8 +141,9 @@ class ClusterTest {
         b.sessions().sync();
         a.sessions().sync();
 
-        assertEquals(List.of(onA.id(), onB.id()), ids(a.sessions().views()));
-        assertEquals(List.of(onA.id(), onB.id()), ids(b.sessions().views()));
+        // started in the same millisecond, their order may tie: compare as sets
+        assertEquals(Set.of(onA.id(), onB.id()), Set.copyOf(ids(a.sessions().views())));
+        assertEquals(Set.of(onA.id(), onB.id()), Set.copyOf(ids(b.sessions().views())));
         assertTrue(b.sessions().anyRunningHere(), "b keeps refreshing the live view for a's replay");
     }
 
@@ -236,6 +238,14 @@ class ClusterTest {
              ResultSet rows = statement.executeQuery("select count(*) from " + fromWhere)) {
             rows.next();
             return rows.getInt(1);
+        }
+    }
+
+    private int countQuietly(String fromWhere) {
+        try {
+            return count(fromWhere);
+        } catch (Exception e) {
+            return -1;
         }
     }
 
