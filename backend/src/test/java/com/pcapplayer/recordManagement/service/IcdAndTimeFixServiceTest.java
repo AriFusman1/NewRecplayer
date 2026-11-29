@@ -99,74 +99,87 @@ class IcdAndTimeFixServiceTest {
     }
 
     @Test
-    void aProfileIsSavedForTheCategorysIcdAndReloaded() throws IOException {
-        Category radar = category("Radar");
-        icds.setCategoryIcd(radar.id(), "sample-v1");
-
-        TimeFixService.SaveResult saved = timeFix.save(radar.id(), request(statusFix()));
+    void aProfileIsSavedForTheIcdAndReloaded() throws IOException {
+        TimeFixService.SaveResult saved = timeFix.save("sample-v1", request(statusFix()));
 
         assertEquals("sample-v1", saved.profile().icdId());
+        assertNull(saved.profile().categoryId());
         assertEquals(TestCatalog.CLOCK.millis(), saved.profile().updatedAtMs());
         assertEquals(List.of(), saved.warnings());
-        TimeFixService.TimeFixView view = new TestCatalog(dir, SampleIcdMessages.icd()).catalog.timeFix().get(radar.id());
+        TimeFixService.TimeFixView view = new TestCatalog(dir, SampleIcdMessages.icd()).catalog.timeFix().get("sample-v1");
         assertEquals(saved.profile(), view.profile(), "stored");
         assertNotNull(view.tree());
         assertEquals(List.of(), view.warnings());
-        assertEquals(saved.profile(), timeFix.activeProfile(test.repo.category(radar.id())));
+        assertEquals(saved.profile(), timeFix.activeProfile("sample-v1"));
     }
 
     @Test
     void savingValidates() {
-        Category radar = category("Radar");
-        assertEquals("NO_ICD", assertThrows(ApiException.class, () -> timeFix.save(radar.id(), request(statusFix()))).code());
-        icds.setCategoryIcd(radar.id(), "sample-v1");
+        assertEquals(404, assertThrows(ApiException.class, () -> timeFix.save("nope", request(statusFix()))).status());
 
-        ApiException error = assertThrows(ApiException.class, () -> timeFix.save(radar.id(), request(
+        ApiException error = assertThrows(ApiException.class, () -> timeFix.save("sample-v1", request(
                 new MessageTimeFix(1, null, List.of(new TimeFieldRef("timestampMs", ETimeKind.REGULAR_MILLIS))))));
         assertEquals("TIMEFIX_NO_BASE", error.code());
-        assertNull(test.repo.profile(radar.id()), "nothing saved");
+        assertNull(test.repo.profile("sample-v1"), "nothing saved");
 
-        TimeFixService.SaveResult withWarning = timeFix.save(radar.id(), request(new MessageTimeFix(2,
+        TimeFixService.SaveResult withWarning = timeFix.save("sample-v1", request(new MessageTimeFix(2,
                 new TimeFieldRef("gpsTime", ETimeKind.GPS), List.of(new TimeFieldRef("epochSeconds", ETimeKind.REGULAR_MILLIS)))));
         assertEquals(List.of("TIMEFIX_TYPE_TOO_SMALL"), withWarning.warnings().stream().map(Warning::code).toList());
     }
 
     @Test
-    void changingTheCategorysIcdKeepsButDisablesTheProfile() throws IOException {
+    void eachIcdHasItsOwnProfile() throws IOException {
         icds.upload(json("uploaded-v1", "Uploaded"));
-        Category radar = category("Radar");
-        icds.setCategoryIcd(radar.id(), "sample-v1");
-        timeFix.save(radar.id(), request(statusFix()));
+        timeFix.save("sample-v1", request(statusFix()));
 
-        icds.setCategoryIcd(radar.id(), "uploaded-v1");
-
-        TimeFixService.TimeFixView view = timeFix.get(radar.id());
-        assertNotNull(view.profile());
-        assertEquals(List.of("TIMEFIX_ICD_MISMATCH"), view.warnings().stream().map(Warning::code).toList());
-        assertNull(timeFix.activeProfile(test.repo.category(radar.id())), "not used for playback");
+        assertNotNull(timeFix.activeProfile("sample-v1"));
+        assertNull(timeFix.activeProfile("uploaded-v1"), "another ICD: its own profile, none yet");
+        assertNull(timeFix.get("uploaded-v1").profile());
+        assertNull(timeFix.activeProfile(null), "no ICD: no time fixing");
     }
 
     @Test
-    void deletingTheCategoryDeletesItsProfile() throws IOException {
-        Category radar = category("Radar");
-        icds.setCategoryIcd(radar.id(), "sample-v1");
-        timeFix.save(radar.id(), request(statusFix()));
+    void deletingTheIcdDeletesItsProfile() throws IOException {
+        icds.upload(json("uploaded-v1", "Uploaded"));
+        timeFix.save("uploaded-v1", request(statusFix()));
 
-        test.catalog.taxonomy().deleteCategory(radar.id(), null);
+        icds.delete("uploaded-v1");
 
-        assertNull(test.repo.profile(radar.id()));
+        assertNull(test.repo.profile("uploaded-v1"));
         assertTrue(test.store.list("timefix/").isEmpty());
     }
 
     @Test
     void emptyEntriesAreDropped() {
-        Category radar = category("Radar");
-        icds.setCategoryIcd(radar.id(), "sample-v1");
-
-        TimeFixProfile profile = timeFix.save(radar.id(), request(new MessageTimeFix(2, null, null), statusFix())).profile();
+        TimeFixProfile profile = timeFix.save("sample-v1", request(new MessageTimeFix(2, null, null), statusFix())).profile();
 
         assertEquals(List.of(1L), profile.messages().stream().map(MessageTimeFix::opcode).toList());
-        assertNull(timeFix.activeProfile(new Category("other", "Other", EConnectionMode.UDP_SERVER, 0, "sample-v1")));
+        timeFix.save("sample-v1", request());
+        assertNull(timeFix.activeProfile("sample-v1"), "an empty profile fixes nothing");
+    }
+
+    @Test
+    void profilesSavedPerCategoryMoveToTheirIcd() throws IOException {
+        Category radar = category("Radar");
+        Category sonar = category("Sonar");
+        TimeFixProfile radarProfile = new TimeFixProfile(radar.id(), "sample-v1", 2, List.of(statusFix()));
+        TimeFixProfile sonarProfile = new TimeFixProfile(sonar.id(), "sample-v1", 1, List.of());
+        legacy(radar.id(), radarProfile); // as stored before profiles belonged to ICDs: keyed by the category
+        legacy(sonar.id(), sonarProfile);
+
+        assertEquals(1, timeFix.migrateToIcds());
+
+        assertEquals(radarProfile, test.repo.profile("sample-v1"), "the most recently saved one moved");
+        assertNull(test.repo.profile(radar.id()));
+        assertEquals(sonarProfile, test.repo.profile(sonar.id()), "the second stays where it was, unused");
+        assertEquals(0, timeFix.migrateToIcds(), "once");
+        assertEquals(radarProfile, new TestCatalog(dir, SampleIcdMessages.icd()).repo.profile("sample-v1"), "stored");
+    }
+
+    /** Writes a profile under a category's id, the way profiles were stored before. */
+    private void legacy(String categoryId, TimeFixProfile profile) throws IOException {
+        test.store.put("timefix/" + categoryId + ".json", Json.bytes(profile), "application/json");
+        test.repo.load();
     }
 
     private Category category(String name) {

@@ -132,7 +132,14 @@ class EventServiceTest {
         assertEquals(1, counts.get(busy.id()), "every track message reports target 1");
         assertEquals(0, counts.get(quiet.id()), "statuses only");
         assertFalse(counts.containsKey(unknown.id()), "no ICD: not counted");
-        assertEquals(counts, test.catalog.tracks().counts(), "the second time from the cache");
+        assertEquals(counts, test.catalog.tracks().counts(), "the second time from the stored counts");
+        assertEquals(1, test.repo.record(busy.id()).trackStats().count(), "stored with the record");
+        assertEquals(busy.updatedAtMs(), test.repo.record(busy.id()).updatedAtMs(), "counting is not an edit");
+        assertEquals(1, new TestCatalog(dir, SampleIcdMessages.icd()).repo.record(busy.id()).trackStats().count(), "survives a restart");
+
+        test.catalog.icds().saveSettings("sample-v1", new IcdService.SettingsRequest(null, null, List.of(STATUS), 2L, "targets[*].kind"));
+        test.catalog.tracks().counts();
+        assertEquals("targets[*].kind", test.repo.record(busy.id()).trackStats().path(), "counted again for the new field");
         assertEquals("ICD_SETTINGS_INVALID", assertThrows(ApiException.class, () -> test.catalog.icds().saveSettings("sample-v1",
                 new IcdService.SettingsRequest(null, null, List.of(), 2L, "targets[*]"))).code(), "an array, not a value");
         assertEquals("ICD_SETTINGS_INVALID", assertThrows(ApiException.class, () -> test.catalog.icds().saveSettings("sample-v1",

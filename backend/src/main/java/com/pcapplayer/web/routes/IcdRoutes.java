@@ -34,8 +34,8 @@ public final class IcdRoutes {
 
         router.put("/api/categories/:id/icd").handler(context -> http.blocking(context, () ->
                 icds.setCategoryIcd(id(context), Http.body(context, CategoryIcdBody.class).icdId())));
-        router.get("/api/categories/:id/timefix").handler(context -> http.blocking(context, () -> timeFix.get(id(context))));
-        router.put("/api/categories/:id/timefix").handler(context -> http.blocking(context, () ->
+        router.get("/api/icds/:id/timefix").handler(context -> http.blocking(context, () -> timeFix.get(id(context))));
+        router.put("/api/icds/:id/timefix").handler(context -> http.blocking(context, () ->
                 timeFix.save(id(context), Http.body(context, TimeFixService.SaveRequest.class))));
     }
 

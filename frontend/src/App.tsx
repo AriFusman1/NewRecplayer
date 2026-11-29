@@ -60,7 +60,7 @@ function Shell() {
           <Route path="/upload" element={<UploadPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/catalog" element={<CatalogPage />} />
-          <Route path="/catalog/categories/:categoryId/timefix" element={<TimeFixPage />} />
+          <Route path="/icds/:icdId/timefix" element={<TimeFixPage />} />
           <Route path="/autotag" element={<AutoTagPage />} />
           <Route path="/autotag/jobs/:jobId" element={<TagJobPage />} />
           <Route path="/events" element={<EventsPage />} />

@@ -330,11 +330,11 @@ through to the backend on port 8080.
      (`"format": "annotations"`) that mirrors legacy annotated Java classes
      ([reference](skills/icd-from-annotations/reference/annotations.md)); an invalid file is rejected with
      every problem listed. Then choose the ICD in the category's dropdown.
-   - Click the clock button next to the category to open its **Time fix** page. Open a message type,
+   - Open the ICD's **Time fix** page (ICDs → Time fix, or the clock button next to a category). Open a message type,
      choose one **base** field and tick the fields to **fix**, giving each its time kind
      (Regular s/ms, LTime, GPS). Fields inside arrays are chosen once and fixed in every element.
      Save.
-   - Every replay of the category's records now fixes those fields. The time kinds and the exact
+   - Every replay of a record of that ICD (its own, or its category's) now fixes those fields. The time kinds and the exact
      rules are in [docs/time-fix.md](docs/time-fix.md). To check an ICD against a real record, open
      `/api/records/{id}/decode`.
 7. **Auto tagging** (optional, needs a category with an ICD): give a batch of pcaps (local files, a
@@ -809,7 +809,7 @@ Receive-side artifacts are handled:
 - A replay runs to the end of the selected range, then reports "completed".
 - **Playlists** run items in order with a pause after each. While one item plays, the next is
   prepared in the background. A failed item is recorded in history and the playlist continues.
-- **Time fixing** (categories with an ICD and a time-fix profile; see [docs/time-fix.md](docs/time-fix.md)):
+- **Time fixing** (records whose ICD has a time-fix profile; see [docs/time-fix.md](docs/time-fix.md)):
   - While a record is prepared, its messages are decoded and a patch plan is built. The plan is
     cached, so replaying the record again does not decode again.
   - Right before a message's first packet is sent, its time fields get the real send time, written
@@ -939,7 +939,7 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `GET /api/icds`, `GET /api/icds/{id}/tree`, `GET /api/icds/{id}/json` | ICDs (Java and uploaded), one ICD's structure, an uploaded ICD's file |
 | `POST /api/icds` (body: the ICD JSON file, `content-type: application/json`), `DELETE /api/icds/{id}` | upload or replace an ICD (`422 ICD_INVALID` lists every problem with its JSON path); delete one no category uses |
 | `PUT /api/categories/{id}/icd` | `{icdId}` (null to clear): the ICD the category's messages follow |
-| `GET` / `PUT /api/categories/{id}/timefix` | the category's time-fix profile with its ICD tree and warnings / save `{messages: [{opcode, base: {path, kind}, fields: [...]}]}` |
+| `GET` / `PUT /api/icds/{id}/timefix` | the category's time-fix profile with its ICD tree and warnings / save `{messages: [{opcode, base: {path, kind}, fields: [...]}]}` |
 | `GET /api/records/{id}/decode?limit=&opcode=&icd=` | debug: the record decoded with its ICD (its own, else its category's; or `icd`): counts per opcode, decode problems, the first `limit` messages (default 100) with fields and byte locations |
 | `GET /api/records/search?categoryId=&rule=&opcode=&minCount=` | ids of records with that matched rule and/or at least `minCount` messages of `opcode` (auto-tagging statistics) |
 | `GET` / `POST /api/categories/{id}/tag-rules`, `PUT` / `DELETE /api/categories/{id}/tag-rules/{ruleId}` | auto-tagging rules: list (with the ICD tree and warnings), create, edit, delete; `422` lists every problem |

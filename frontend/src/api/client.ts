@@ -157,9 +157,9 @@ export const api = {
     call<RecordDetection[]>('POST', '/api/records/detect-icd', { recordIds, apply }),
   setCategoryIcd: (categoryId: string, icdId: string | null) =>
     call<Category>('PUT', `/api/categories/${categoryId}/icd`, { icdId }),
-  timeFix: (categoryId: string) => call<TimeFixView>('GET', `/api/categories/${categoryId}/timefix`),
-  saveTimeFix: (categoryId: string, messages: MessageTimeFix[]) =>
-    call<TimeFixSaveResult>('PUT', `/api/categories/${categoryId}/timefix`, { messages }),
+  timeFix: (icdId: string) => call<TimeFixView>('GET', `/api/icds/${encodeURIComponent(icdId)}/timefix`),
+  saveTimeFix: (icdId: string, messages: MessageTimeFix[]) =>
+    call<TimeFixSaveResult>('PUT', `/api/icds/${encodeURIComponent(icdId)}/timefix`, { messages }),
   decodeRecord: (recordId: string, limit?: number, opcode?: string, icd?: string) => {
     const query = new URLSearchParams();
     if (limit !== undefined) query.set('limit', String(limit));

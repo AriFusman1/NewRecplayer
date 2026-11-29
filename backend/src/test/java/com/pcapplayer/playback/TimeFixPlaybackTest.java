@@ -148,7 +148,7 @@ class TimeFixPlaybackTest {
 
     private Category categoryWithProfile(String categoryId) {
         Category category = test.catalog.icds().setCategoryIcd(categoryId, icd.id());
-        test.catalog.timeFix().save(categoryId, new TimeFixService.SaveRequest(List.of(
+        test.catalog.timeFix().save(icd.id(), new TimeFixService.SaveRequest(List.of(
                 new MessageTimeFix(1, new TimeFieldRef("header.sendTime", ETimeKind.LTIME),
                         List.of(new TimeFieldRef("timestampMs", ETimeKind.REGULAR_MILLIS))),
                 new MessageTimeFix(2, new TimeFieldRef("gpsTime", ETimeKind.GPS),

@@ -22,8 +22,7 @@ import java.util.logging.Logger;
 
 /**
  * Builds the time-fix plan of a record before it plays: decodes the whole script with the record's ICD
- * (its own, else the category's) and plans every message the profile covers. The profile is the
- * category's and is used only when it was made for that ICD. Categories without an ICD or an active profile cost
+ * (its own, else the category's) and plans every message that ICD's profile covers. Categories without an ICD or an active profile cost
  * nothing (no decoding).
  * <p>
  * Plans are cached (Caffeine, a few records), keyed by the capture, the record's filter, the ICD and
@@ -55,15 +54,8 @@ final class TimeFixPlans {
      * @return the plan, or null to play the record as recorded
      */
     TimeFix planFor(Category category, Record record, String sha256, ExtractionFilter filter, ReplayScript script) {
-        String icdId = record.effectiveIcdId(category);
-        TimeFixProfile profile = profiles.activeProfile(category, icdId);
-
-        if (profile == null) {
-            TimeFixProfile other = profiles.activeProfile(category);
-            if (other != null && icdId != null) LOG.warning(() -> "Time fixing off for record " + record.name() + ": it uses ICD "
-                    + icdId + ", the time-fix profile of " + category.name() + " was made for " + other.icdId());
-            return null;
-        }
+        TimeFixProfile profile = profiles.activeProfile(record.effectiveIcdId(category));
+        if (profile == null) return null;
         IcdDefinition icd = icds.find(profile.icdId());
         if (icd == null) return null;
 

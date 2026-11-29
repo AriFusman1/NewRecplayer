@@ -418,9 +418,7 @@ export interface TimeFixProfile {
 }
 
 export interface TimeFixView {
-  categoryId: string;
-  /** The category's ICD; null when none is set. */
-  icdId: string | null;
+  icdId: string;
   profile: TimeFixProfile | null;
   tree: IcdTree | null;
   warnings: Problem[];

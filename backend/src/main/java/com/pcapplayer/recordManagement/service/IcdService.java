@@ -175,6 +175,7 @@ public class IcdService {
             writeToStorage(() -> {
                 catalog.repo.deleteIcdJson(id);
                 catalog.repo.deleteIcdSettings(id);
+                catalog.repo.deleteProfile(id); // its time-fix profile
             });
             parsed.remove(id);
         });

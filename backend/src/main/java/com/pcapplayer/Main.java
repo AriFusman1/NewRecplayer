@@ -119,7 +119,7 @@ public final class Main {
         startHttp(vertx, config, new ApiServer.Services(catalog, uploads, cache, engine, hub, store, ready::get,
                 tagJobs, archive, sessions, cluster));
         schedulePurge(vertx, uploads, tagJobs);
-        loadMetadata(vertx, repo, ready, tagJobs, postgres == null ? () -> { } : () -> {
+        loadMetadata(vertx, repo, catalog, ready, tagJobs, postgres == null ? () -> { } : () -> {
             CatalogImport.importIfEmpty(postgres, new BlobDocumentStore(store));
             // other pods' writes reach this pod's memory and its viewers
             new PostgresChangeListener(dataSource, postgres, () -> refreshCatalog(repo, hub)).start();
@@ -214,11 +214,12 @@ public final class Main {
         }
     }
 
-    private static void loadMetadata(Vertx vertx, CatalogRepository repo, AtomicBoolean ready, TagJobService tagJobs,
-                                     BeforeLoad beforeLoad) {
+    private static void loadMetadata(Vertx vertx, CatalogRepository repo, CatalogService catalog, AtomicBoolean ready,
+                                     TagJobService tagJobs, BeforeLoad beforeLoad) {
         vertx.executeBlocking(() -> {
             beforeLoad.run();
             repo.load();
+            catalog.timeFix().migrateToIcds(); // profiles saved per category belong to their ICD now
             tagJobs.recoverInterrupted(); // jobs cut off by a restart become FAILED
             return null;
         }, false).onComplete(result -> {
@@ -226,7 +227,7 @@ public final class Main {
                 ready.set(true);
             } else {
                 LOG.warning("Loading metadata failed, retrying in " + METADATA_RETRY_MS + " ms: " + result.cause().getMessage());
-                vertx.setTimer(METADATA_RETRY_MS, id -> loadMetadata(vertx, repo, ready, tagJobs, beforeLoad));
+                vertx.setTimer(METADATA_RETRY_MS, id -> loadMetadata(vertx, repo, catalog, ready, tagJobs, beforeLoad));
             }
         });
     }

@@ -94,7 +94,7 @@ function CategoryIcd({ category, icds }: { category: Category; icds: IcdSummary[
         {icds.map((icd) => <option key={icd.id} value={icd.id}>{icd.name}</option>)}
       </select>
       <button className="btn ghost icon sm" title={t('cat.timeFix')} disabled={!category.icdId}
-        onClick={() => navigate(`/catalog/categories/${category.id}/timefix`)}><Icon name="clock" /></button>
+        onClick={() => navigate(`/icds/${encodeURIComponent(category.icdId ?? '')}/timefix`)}><Icon name="clock" /></button>
     </>
   );
 }

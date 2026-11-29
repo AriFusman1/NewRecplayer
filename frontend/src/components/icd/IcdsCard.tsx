@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
 import type { IcdSummary } from '../../api/types';
 import { useI18n } from '../../i18n';
@@ -85,6 +86,7 @@ export function IcdsCard({ icds, reload }: { icds: IcdSummary[]; reload: () => P
               </div>
               <div className="list-row-actions">
                 <span className={`badge ${icd.source === 'JAVA' ? 'neutral' : 'ok'}`}>{t(`icd.source.${icd.source}`)}</span>
+                <Link className="btn sm" to={`/icds/${encodeURIComponent(icd.id)}/timefix`}><Icon name="clock" size={12} />{t('icds.timeFix')}</Link>
                 <button className={`btn sm${editing === icd.id ? ' primary' : ''}`} aria-expanded={editing === icd.id}
                   onClick={() => setEditing(editing === icd.id ? null : icd.id)}>
                   <Icon name="edit" size={12} />{t('icds.settings')}</button>

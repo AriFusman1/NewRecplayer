@@ -322,9 +322,9 @@ export const en = {
   'kind.GPS': 'GPS',
 
   'tf.title': 'Time fix',
-  'tf.back': '← Categories & Tags',
+  'tf.back': '← ICDs',
   'tf.icd': 'ICD',
-  'tf.noIcd': 'This category has no ICD. Choose one for it on the Categories & Tags page first.',
+  'tf.noIcd': 'ICD not found.',
   'tf.help': 'For each message type, choose one base field (●) and tick the fields to fix, each with its time kind. While playing, the base gets the moment the message is sent, and every fixed field keeps its recorded distance from the base. Message types with nothing selected are sent as recorded.',
   'tf.messagesFixed': '{n} of {total} message types fixed',
   'tf.summary': 'Base {base} ({kind}) + {n} fields',
@@ -750,6 +750,8 @@ export const en = {
   'speed.hint': 'Play faster than recorded: the messages keep their order and relative spacing. Normal is the default.',
   'speed.badgeHint': 'Played {speed} times faster than recorded',
   'err.INVALID_SPEED': 'The speed must be between {min} and {max}.',
+  'tf.appliesTo': 'Used for every record whose messages follow this ICD',
+  'icds.timeFix': 'Time fix',
 } as const;
 
 export type MessageKey = keyof typeof en;

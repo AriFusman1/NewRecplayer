@@ -279,7 +279,7 @@ public class RecordService {
             Record record = new Record(UUID.randomUUID().toString(), file.id(), uniqueName(name),
                     Strings.trimToEmpty(request.description()), category.id(), tagIds,
                     List.copyOf(new LinkedHashSet<>(request.ports())), Strings.blankToNull(request.ip()), range.startUs(), range.endUs(),
-                    preview.stats(), request.createdBy(), now, now, tagging, icdId);
+                    preview.stats(), request.createdBy(), now, now, tagging, icdId, null);
             put(record);
             return record;
         });
@@ -423,7 +423,7 @@ public class RecordService {
             String icdId = request.icdId() == null ? current.icdId() : newIcdId;
             Record record = new Record(id, current.fileId(), name, Strings.trimToEmpty(request.description()),
                     categoryId, tagIds, current.ports(), current.ip(), range.startUs(), range.endUs(), stats,
-                    current.createdBy(), current.createdAtMs(), System.currentTimeMillis(), current.tagging(), icdId);
+                    current.createdBy(), current.createdAtMs(), System.currentTimeMillis(), current.tagging(), icdId, current.trackStats());
             put(record);
             return record;
         });

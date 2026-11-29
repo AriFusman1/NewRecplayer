@@ -37,7 +37,7 @@ import java.util.logging.Logger;
  * FILE          {@link PcapFile}             RECORD        {@link Record}
  * CATEGORY      {@link Category}             PLAYLIST      {@link SavedPlaylist}
  * ICD           an uploaded ICD, as uploaded  ICD_SETTINGS  {@link IcdSettings}
- * EVENT         {@link Event}                TIME_FIX      {@link TimeFixProfile} of a category
+ * EVENT         {@link Event}                TIME_FIX      {@link TimeFixProfile} of an ICD
  * TAG_RULES     {@link CategoryTagRules}     TAG_JOB       {@link TagJob}
  * TAGS          [{@link Tag}]                HISTORY       [{@link HistoryEntry}] newest first
  * </pre>
@@ -297,8 +297,14 @@ public class CatalogRepository {
         return orRefresh(() -> read(() -> icdJson.get(id)));
     }
 
-    public TimeFixProfile profile(String categoryId) {
-        return read(() -> profiles.get(categoryId));
+    /** The time-fix profile of an ICD (or, before migration, of a category id). */
+    public TimeFixProfile profile(String icdId) {
+        return read(() -> profiles.get(icdId));
+    }
+
+    /** Every time-fix profile by its key: an ICD id (or a category id, before migration). */
+    public Map<String, TimeFixProfile> profiles() {
+        return read(() -> new LinkedHashMap<>(profiles));
     }
 
     /** The category's auto-tagging rules, or null if it has none saved. */
@@ -428,13 +434,14 @@ public class CatalogRepository {
         remove(EDocumentKind.ICD, id);
     }
 
+    /** Saves an ICD's time-fix profile (keyed by its ICD). */
     public void putProfile(TimeFixProfile profile) throws IOException {
-        save(EDocumentKind.TIME_FIX, profile.categoryId(), profile);
+        save(EDocumentKind.TIME_FIX, profile.icdId(), profile);
     }
 
-    /** Deletes a category's profile, if it has one. */
-    public void deleteProfile(String categoryId) throws IOException {
-        if (profile(categoryId) != null) remove(EDocumentKind.TIME_FIX, categoryId);
+    /** Deletes the profile with this key (an ICD id, or a category id from before migration), if there is one. */
+    public void deleteProfile(String key) throws IOException {
+        if (profile(key) != null) remove(EDocumentKind.TIME_FIX, key);
     }
 
     public void putTagRules(CategoryTagRules rules) throws IOException {
