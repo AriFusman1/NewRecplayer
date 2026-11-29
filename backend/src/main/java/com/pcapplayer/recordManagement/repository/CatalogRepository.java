@@ -4,10 +4,12 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.pcapplayer.autotag.job.TagJob;
 import com.pcapplayer.autotag.rules.CategoryTagRules;
 import com.pcapplayer.common.Json;
+import com.pcapplayer.icd.model.IcdSettings;
 import com.pcapplayer.icd.profile.TimeFixProfile;
 import com.pcapplayer.persistence.BlobStore;
 import com.pcapplayer.playback.model.HistoryEntry;
 import com.pcapplayer.recordManagement.model.Category;
+import com.pcapplayer.recordManagement.model.Event;
 import com.pcapplayer.recordManagement.model.PcapFile;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.model.SavedPlaylist;
@@ -40,6 +42,8 @@ import java.util.logging.Logger;
  * categories/{id}.json         {@link Category}
  * playlists/{id}.json          {@link SavedPlaylist}
  * icds/{icdId}.json            an uploaded ICD, exactly as uploaded (JSON ICD format)
+ * icdsettings/{icdId}.json     {@link IcdSettings}: default play target and keep-alive messages of an ICD
+ * events/{id}.json             {@link Event}: records of several sources from the same time
  * timefix/{categoryId}.json    {@link TimeFixProfile} of a category
  * tagrules/{categoryId}.json   {@link CategoryTagRules}: the auto-tagging rules of a category
  * tagjobs/{jobId}.json         {@link TagJob}: an auto-tagging run and its per-file results
@@ -61,6 +65,8 @@ public class CatalogRepository {
     private static final String TIMEFIX = "timefix/";
     private static final String TAGRULES = "tagrules/";
     private static final String TAGJOBS = "tagjobs/";
+    private static final String ICD_SETTINGS = "icdsettings/";
+    private static final String EVENTS = "events/";
     private static final int LOAD_THREADS = 16;
 
     private final BlobStore store;
@@ -74,6 +80,8 @@ public class CatalogRepository {
     private final Map<String, TimeFixProfile> profiles = new LinkedHashMap<>();
     private final Map<String, CategoryTagRules> tagRules = new LinkedHashMap<>();
     private final Map<String, TagJob> tagJobs = new LinkedHashMap<>();
+    private final Map<String, IcdSettings> icdSettings = new LinkedHashMap<>();
+    private final Map<String, Event> events = new LinkedHashMap<>();
     private final TaggingIndex taggingIndex = new TaggingIndex();
     private final List<HistoryEntry> history = new ArrayList<>();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
@@ -136,6 +144,8 @@ public class CatalogRepository {
             profiles.clear();
             tagRules.clear();
             tagJobs.clear();
+            icdSettings.clear();
+            events.clear();
             loadAll(CATEGORIES, Category.class, Category::id, categories);
             loadAll(PCAPS, PcapFile.class, PcapFile::id, files);
             loadAll(RECORDS, Record.class, Record::id, records);
@@ -145,6 +155,8 @@ public class CatalogRepository {
             loadAll(TIMEFIX, TimeFixProfile.class, TimeFixProfile::categoryId, profiles);
             loadAll(TAGRULES, CategoryTagRules.class, CategoryTagRules::categoryId, tagRules);
             loadAll(TAGJOBS, TagJob.class, TagJob::id, tagJobs);
+            loadAll(ICD_SETTINGS, IcdSettings.class, IcdSettings::icdId, icdSettings);
+            loadAll(EVENTS, Event.class, Event::id, events);
             loadRaw(ICDS, icdJson);
             byte[] tagsJson = store.get("tags.json");
 
@@ -156,7 +168,7 @@ public class CatalogRepository {
             }));
             LOG.info("Loaded " + categories.size() + " categories, " + records.size() + " records, "
                     + files.size() + " files, " + tags.size() + " tags, " + playlists.size() + " playlists, " + history.size() + " history entries, "
-                    + icdJson.size() + " ICDs, " + profiles.size() + " time-fix profiles");
+                    + icdJson.size() + " ICDs, " + profiles.size() + " time-fix profiles, " + events.size() + " events");
         });
     }
 
@@ -297,6 +309,23 @@ public class CatalogRepository {
         });
     }
 
+    /** The ICD's settings, or null if none were saved. */
+    public IcdSettings icdSettings(String icdId) {
+        return read(() -> icdSettings.get(icdId));
+    }
+
+    public List<IcdSettings> allIcdSettings() {
+        return read(() -> new ArrayList<>(icdSettings.values()));
+    }
+
+    public List<Event> events() {
+        return read(() -> new ArrayList<>(events.values()));
+    }
+
+    public Event event(String id) {
+        return read(() -> events.get(id));
+    }
+
     public List<TagJob> tagJobs() {
         return read(() -> new ArrayList<>(tagJobs.values()));
     }
@@ -415,6 +444,34 @@ public class CatalogRepository {
         write(() -> {
             store.put(key(TAGJOBS, job.id()), Json.bytes(job), JSON);
             tagJobs.put(job.id(), job);
+        });
+    }
+
+    public void putIcdSettings(IcdSettings settings) throws IOException {
+        write(() -> {
+            store.put(key(ICD_SETTINGS, settings.icdId()), Json.bytes(settings), JSON);
+            icdSettings.put(settings.icdId(), settings);
+        });
+    }
+
+    /** Deletes an ICD's settings, if it has any. */
+    public void deleteIcdSettings(String icdId) throws IOException {
+        write(() -> {
+            if (icdSettings.remove(icdId) != null) store.delete(key(ICD_SETTINGS, icdId));
+        });
+    }
+
+    public void putEvent(Event event) throws IOException {
+        write(() -> {
+            store.put(key(EVENTS, event.id()), Json.bytes(event), JSON);
+            events.put(event.id(), event);
+        });
+    }
+
+    public void deleteEvent(String id) throws IOException {
+        write(() -> {
+            store.delete(key(EVENTS, id));
+            events.remove(id);
         });
     }
 

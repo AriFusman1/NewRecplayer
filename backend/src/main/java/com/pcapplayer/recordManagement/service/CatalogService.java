@@ -6,6 +6,7 @@ import com.pcapplayer.persistence.FileCache;
 import com.pcapplayer.playback.model.HistoryEntry;
 import com.pcapplayer.playback.model.ScriptSource;
 import com.pcapplayer.recordManagement.model.Category;
+import com.pcapplayer.recordManagement.model.Event;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.model.SavedPlaylist;
 import com.pcapplayer.recordManagement.model.Tag;
@@ -29,16 +30,21 @@ import java.util.List;
  *   <li>{@link #timeFix()}: time-fix profiles</li>
  *   <li>{@link #decoding()}: records decoded with an ICD (debug)</li>
  *   <li>{@link #tagRules()}: auto-tagging rules per category</li>
+ *   <li>{@link #events()}: records of several sources from the same time</li>
+ *   <li>{@link #tracks()}: how many distinct tracks each record has</li>
  * </ul>
  */
 public class CatalogService {
+
+    /** Records an event search checks when no limit is configured. */
+    public static final int DEFAULT_MAX_EVENT_RECORDS = 200;
 
     public record FileView(String id, String sha256, String originalName, long size, String format,
                            String uploadedBy, long uploadedAtMs, long startUs, long endUs) {
     }
 
     public record Catalog(List<Category> categories, List<Tag> tags, List<Record> records, List<FileView> files,
-                          List<SavedPlaylist> playlists) {
+                          List<SavedPlaylist> playlists, List<Event> events) {
     }
 
     private final CatalogRepository repo;
@@ -50,19 +56,29 @@ public class CatalogService {
     private final IcdService icds;
     private final TimeFixService timeFix;
     private final TagRuleService tagRules;
+    private final EventService events;
+    private final TrackCountService tracks;
 
     public CatalogService(CatalogRepository repo, UploadService uploads, FileCache cache, CachingExtractor extractor,
                           IcdRegistry builtInIcds, int maxBins, Clock clock, Runnable onChange) {
+        this(repo, uploads, cache, extractor, builtInIcds, maxBins, DEFAULT_MAX_EVENT_RECORDS, clock, onChange);
+    }
+
+    /** @param maxEventRecords an event search checks at most this many records */
+    public CatalogService(CatalogRepository repo, UploadService uploads, FileCache cache, CachingExtractor extractor,
+                          IcdRegistry builtInIcds, int maxBins, int maxEventRecords, Clock clock, Runnable onChange) {
         CatalogSupport support = new CatalogSupport(repo, onChange);
         this.repo = repo;
-        this.records = new RecordService(support, uploads, cache, extractor, maxBins);
+        this.icds = new IcdService(support, builtInIcds);
+        this.records = new RecordService(support, uploads, cache, extractor, icds, maxBins);
         this.taxonomy = new TaxonomyService(support, records);
         this.playlists = new PlaylistService(support);
-        this.icds = new IcdService(support, builtInIcds);
         this.timeFix = new TimeFixService(support, icds, clock);
         this.tagRules = new TagRuleService(support, icds, clock);
         this.scriptSource = new RecordScriptSource(repo, cache, extractor, maxBins, new TimeFixPlans(icds, timeFix));
         this.decoding = new RecordDecodeService(support, cache, extractor, icds);
+        this.events = new EventService(support, decoding, icds, maxEventRecords);
+        this.tracks = new TrackCountService(support, decoding, icds);
     }
 
     public RecordService records() {
@@ -97,10 +113,18 @@ public class CatalogService {
         return decoding;
     }
 
+    public EventService events() {
+        return events;
+    }
+
+    public TrackCountService tracks() {
+        return tracks;
+    }
+
     public Catalog catalog() {
         List<FileView> files = repo.files().stream().map(file -> new FileView(file.id(), file.sha256(), file.originalName(),
                 file.size(), file.format(), file.uploadedBy(), file.uploadedAtMs(), file.summary().startUs(), file.summary().endUs())).toList();
-        return new Catalog(repo.categories(), repo.tags(), repo.records(), files, repo.playlists());
+        return new Catalog(repo.categories(), repo.tags(), repo.records(), files, repo.playlists(), repo.events());
     }
 
     public List<HistoryEntry> history() {

@@ -52,6 +52,7 @@ final class TagJobRunner {
      * @param save writes the job to storage (RUNNING, then progress at most every 2 s)
      * @return null when the job was cancelled while waiting in the queue (it is already CANCELLED)
      */
+    /** @param icd the category's ICD; null only in an event scan (each file's ICD is then detected) */
     Outcome run(LiveJob live, EConnectionMode mode, IcdDefinition icd, JobFileSource source, Consumer<TagJob> save) {
         if (live.cancelled.get()) return null;
         save.accept(live.update(job -> job.withStatus(ETagJobStatus.RUNNING, null, clock.millis(), 0)));
@@ -64,7 +65,8 @@ final class TagJobRunner {
 
         try {
             TagJob job = live.snapshot();
-            CompiledRules rules = CompiledRules.compile(job.rules(), IcdTreeBuilder.of(icd), floatTolerance);
+            CompiledRules rules = job.purpose() == EJobPurpose.EVENT_SCAN ? null
+                    : CompiledRules.compile(job.rules(), IcdTreeBuilder.of(icd), floatTolerance);
             FileTagger.Context context = new FileTagger.Context(job, mode, icd, rules, source, live.dir, live);
             List<Future<?>> pending = new ArrayList<>();
 

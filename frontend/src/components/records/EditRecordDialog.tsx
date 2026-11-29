@@ -4,6 +4,7 @@ import type { CaptureSummary, PcapRecord } from '../../api/types';
 import { useI18n } from '../../i18n';
 import { useCatalog } from '../../state/catalog';
 import { useAction, useFeedback } from '../../state/feedback';
+import { useIcds } from '../../state/icds';
 import { Modal } from '../common/Modal';
 import { TimeField } from '../common/TimeField';
 import { RangeGraph, sumSeries } from '../graphs/RangeGraph';
@@ -12,13 +13,14 @@ import { CategorySelect } from './CategorySelect';
 import { TagInput } from './TagInput';
 
 /**
- * Name, description, times, category and tags. The times are a cut of the whole recording, chosen
+ * Name, description, times, category, tags and the record's own ICD. The times are a cut of the whole recording, chosen
  * on the same packets-over-time graph as when uploading (drag, or the arrows under it) or typed.
  * The category can only change to one with the same connection mode; times are re-validated by the server.
  */
 export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onClose: () => void }) {
   const { t } = useI18n();
-  const { recordById, fileById, loaded, modeOf } = useCatalog();
+  const { recordById, fileById, categoryById, loaded, modeOf } = useCatalog();
+  const { icds } = useIcds();
   const file = fileById.get(record.fileId);
   const { toast } = useFeedback();
   const { run, busy } = useAction();
@@ -34,6 +36,9 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
   const [summary, setSummary] = useState<CaptureSummary | null>(null);
   const [categoryId, setCategoryId] = useState(record.categoryId);
   const [tagIds, setTagIds] = useState(record.tagIds);
+  /** '' = the category's ICD. */
+  const [icdId, setIcdId] = useState(record.icdId ?? '');
+  const categoryIcd = categoryById.get(categoryId)?.icdId ?? null;
   const valid = name.trim() && categoryId && startUs !== null && endUs !== null;
   // another user deleted the record (or its category, which deletes the record)
   const gone = loaded && !recordById.has(record.id);
@@ -79,7 +84,7 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
   const save = async () => {
     if (!valid) return;
     const saved = await run(() => api.updateRecord(record.id,
-      { name: name.trim(), description, startUs: startUs!, endUs: endUs!, categoryId, tagIds }),
+      { name: name.trim(), description, startUs: startUs!, endUs: endUs!, categoryId, tagIds, icdId }),
     t('upload.saved', { name: name.trim() }));
     if (saved) onClose();
   };
@@ -111,6 +116,14 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
         <TimeField label={t('upload.end')} valueUs={fieldEndUs} isEnd onChange={setEnd} boundsUs={file} />
       </div>
       <TagInput selected={tagIds} onChange={setTagIds} />
+      <div className="field">
+        <label>{t('edit.icd')}</label>
+        <select className="select" value={icdId} onChange={(e) => setIcdId(e.target.value)}>
+          <option value="">{categoryIcd ? t('edit.icdOfCategory', { id: categoryIcd }) : t('edit.icdNone')}</option>
+          {icds.map((icd) => <option key={icd.id} value={icd.id}>{icd.name} ({icd.id})</option>)}
+        </select>
+        <span className="hint small muted">{t('edit.icdHint')}</span>
+      </div>
     </Modal>
   );
 }

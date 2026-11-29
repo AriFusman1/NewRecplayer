@@ -1,18 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import type { ItemRequest, Mode, PcapRecord } from '../../api/types';
 import { useI18n } from '../../i18n';
 import { useCatalog } from '../../state/catalog';
 import { useFeedback } from '../../state/feedback';
+import { useIcds } from '../../state/icds';
 import { useRoom } from '../../state/live';
 import { useNickname } from '../../state/nickname';
+import { icdDefaultTarget } from '../../util/icdTarget';
 import { targetKey, targetValid, toItemRequest } from '../../util/target';
 import { rememberTargets, suggestTarget } from '../../util/targetMemory';
 import { ModeBadge } from '../common/Badges';
 import { Icon } from '../common/Icon';
 import { Modal } from '../common/Modal';
 import { PLAYING_PATH } from './NowPlaying';
+import { SpeedSelect } from './SpeedSelect';
 import { TargetFields } from './TargetFields';
 
 interface Entry {
@@ -20,11 +23,15 @@ interface Entry {
   mode: Mode;
   host: string | null;
   port: number;
+  /** Edited by the user: the ICD default no longer replaces it. */
+  touched: boolean;
+  /** The target came from the record's ICD settings. */
+  fromIcd: boolean;
 }
 
 /**
  * Asks for a target per record (the same fields as the single Play dialog), then starts them all
- * at once. The server starts all of them or none.
+ * at once. The server starts all of them or none. Each row starts at its ICD's default target when the ICD has one.
  */
 export function PlayTogetherDialog({ records, onClose, onStarted }: {
   records: PcapRecord[]; onClose: () => void; onStarted: () => void;
@@ -35,10 +42,22 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
   const { popup, toast } = useFeedback();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
+  const { icds } = useIcds();
+  /** One speed for all of them, so they stay together; as recorded unless chosen otherwise. */
+  const [speed, setSpeed] = useState(1);
   const [entries, setEntries] = useState<Entry[]>(() => records.flatMap((record) => {
     const mode = categoryById.get(record.categoryId)?.mode;
-    return mode ? [{ record, mode, ...suggestTarget(record.id, mode) }] : [];
+    return mode ? [{ record, mode, ...suggestTarget(record.id, mode), touched: false, fromIcd: false }] : [];
   }));
+
+  // each row starts at its ICD's default target (the ICDs load after the dialog opens); rows the user edited stay
+  useEffect(() => {
+    setEntries((list) => list.map((entry) => {
+      if (entry.touched) return entry;
+      const icdDefault = icdDefaultTarget(entry.record, entry.mode, categoryById, icds);
+      return icdDefault ? { ...entry, ...icdDefault, fromIcd: true } : entry;
+    }));
+  }, [icds, categoryById]);
   /** Name of the record the server refused to start, highlighted until its target changes. */
   const [refused, setRefused] = useState<string | null>(null);
 
@@ -60,7 +79,7 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
   const noRoom = useRoom().blockedFor(entries.length);
 
   const update = (recordId: string, host: string | null, port: number) => {
-    setEntries((list) => list.map((entry) => (entry.record.id === recordId ? { ...entry, host, port } : entry)));
+    setEntries((list) => list.map((entry) => (entry.record.id === recordId ? { ...entry, host, port, touched: true, fromIcd: false } : entry)));
     setRefused(null);
   };
 
@@ -70,7 +89,7 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
       toItemRequest({ recordId: entry.record.id, host: entry.host, port: entry.port, sleepAfterMs: 0 }));
     setBusy(true);
     try {
-      await api.startGroup(items, nickname);
+      await api.startGroup(items, nickname, speed);
       rememberTargets(items);
       toast('success', t('together.started', { n: items.length }));
       onStarted();
@@ -90,6 +109,8 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
   return (
     <Modal title={t('together.title', { n: entries.length })} icon="info" onClose={onClose} wide
       footer={<>
+        <SpeedSelect value={speed} onChange={setSpeed} />
+        <div className="grow" />
         <button className="btn ghost" onClick={onClose}>{t('common.cancel')}</button>
         <button className="btn primary" disabled={!allValid || busy || noRoom !== null} title={noRoom ?? undefined} onClick={start}>
           <Icon name="play" size={12} />{t('together.start', { n: entries.length })}
@@ -107,7 +128,7 @@ export function PlayTogetherDialog({ records, onClose, onStarted }: {
                 <strong className="grow ellipsis">{entry.record.name}</strong>
                 <ModeBadge mode={entry.mode} />
               </div>
-              <span className="small muted">{t(`modeHint.${entry.mode}`)}</span>
+              <span className="small muted">{t(`modeHint.${entry.mode}`)}{entry.fromIcd && <> · {t('together.fromIcd')}</>}</span>
               <TargetFields mode={entry.mode} host={entry.host} port={entry.port} autoFocus={index === 0}
                 onChange={(host, port) => update(entry.record.id, host, port)} />
               {duplicate && <span className="error-text">{t('together.duplicate')}</span>}

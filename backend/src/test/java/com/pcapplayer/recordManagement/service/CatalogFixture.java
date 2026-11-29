@@ -62,11 +62,11 @@ final class CatalogFixture {
 
     Record record(String name, Category category, List<String> tagIds) {
         return catalog.records().create(new RecordService.CreateRequest(null, file.id(), name, "", category.id(), tagIds,
-                List.of(5000), null, START_US, END_US, "test", "NEW_NAME"));
+                List.of(5000), null, START_US, END_US, "test", "NEW_NAME", null));
     }
 
     RecordService.UpdateRequest update(Record record, String categoryId, List<String> tagIds) {
         return new RecordService.UpdateRequest(record.name(), record.description(), record.startUs(), record.endUs(),
-                categoryId, tagIds);
+                categoryId, tagIds, null);
     }
 }

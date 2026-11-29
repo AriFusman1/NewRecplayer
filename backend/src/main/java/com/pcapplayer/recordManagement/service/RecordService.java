@@ -13,6 +13,7 @@ import com.pcapplayer.pcapProcessing.script.Histogram;
 import com.pcapplayer.pcapProcessing.summary.CaptureSummary;
 import com.pcapplayer.persistence.FileCache;
 import com.pcapplayer.recordManagement.model.Category;
+import com.pcapplayer.recordManagement.model.Event;
 import com.pcapplayer.recordManagement.model.PcapFile;
 import com.pcapplayer.recordManagement.model.Record;
 import com.pcapplayer.recordManagement.model.RecordStats;
@@ -56,10 +57,13 @@ public class RecordService {
                         long startUs, long endUs) {
     }
 
-    /** @param resolution null = report duplicates (409); "NEW_NAME" = save, auto-numbering the name */
+    /**
+     * @param resolution null = report duplicates (409); "NEW_NAME" = save, auto-numbering the name
+     * @param icdId      the record's own ICD, or null to use the category's
+     */
     public record CreateRequest(String uploadId, String fileId, String name, String description, String categoryId,
                                 List<String> tagIds, List<Integer> ports, String ip, long startUs, long endUs,
-                                String createdBy, String resolution) {
+                                String createdBy, String resolution, String icdId) {
 
         Draft draft() {
             return new Draft(uploadId, fileId, categoryId, ports, ip, startUs, endUs);
@@ -70,18 +74,23 @@ public class RecordService {
      * @param categoryId null = keep; otherwise a category with the record's connection mode
      * @param tagIds     null = keep; unknown ids are dropped
      */
-    /** A capture auto-tagging matched, ready to be saved (see {@link #saveTagged}). */
+    /**
+     * A capture auto-tagging matched, ready to be saved (see {@link #saveTagged}).
+     *
+     * @param icdId the ICD it was decoded with, saved as the record's ICD (null: none)
+     */
     public record TaggedCapture(Path pcap, String name, long size, String sha256, CaptureSummary summary, String categoryId,
                                 List<Integer> ports, long startUs, long endUs, String description, List<String> tagIds,
-                                TaggingStats tagging, String createdBy) {
+                                TaggingStats tagging, String createdBy, String icdId) {
     }
 
     /** @param updatedExisting true when existing records got the stats instead of a new record */
     public record TaggedSave(boolean updatedExisting, List<String> recordIds) {
     }
 
+    /** @param icdId null = keep; "" = use the category's ICD; otherwise the record's own ICD */
     public record UpdateRequest(String name, String description, long startUs, long endUs, String categoryId,
-                                List<String> tagIds) {
+                                List<String> tagIds, String icdId) {
     }
 
     /** Tags to add to and remove from several records at once; unknown ids are ignored. */
@@ -118,14 +127,17 @@ public class RecordService {
     private final UploadService uploads;
     private final FileCache cache;
     private final CachingExtractor extractor;
+    private final IcdService icds;
     private final int maxBins;
 
-    RecordService(CatalogSupport catalog, UploadService uploads, FileCache cache, CachingExtractor extractor, int maxBins) {
+    RecordService(CatalogSupport catalog, UploadService uploads, FileCache cache, CachingExtractor extractor, IcdService icds,
+                  int maxBins) {
         this.catalog = catalog;
         this.repo = catalog.repo;
         this.uploads = uploads;
         this.cache = cache;
         this.extractor = extractor;
+        this.icds = icds;
         this.maxBins = maxBins;
     }
 
@@ -249,6 +261,8 @@ public class RecordService {
         if (!preview.errors().isEmpty()) throw validationFailed(preview.errors());
         Category category = repo.category(request.categoryId());
         List<String> tagIds = validTags(request.tagIds());
+        String icdId = Strings.blankToNull(request.icdId());
+        if (icdId != null) icds.require(icdId);
         UploadService.Upload upload = Strings.isBlank(request.uploadId()) ? null : uploads.get(request.uploadId());
 
         PcapFile existing = repo.exclusive(() -> {
@@ -265,7 +279,7 @@ public class RecordService {
             Record record = new Record(UUID.randomUUID().toString(), file.id(), uniqueName(name),
                     Strings.trimToEmpty(request.description()), category.id(), tagIds,
                     List.copyOf(new LinkedHashSet<>(request.ports())), Strings.blankToNull(request.ip()), range.startUs(), range.endUs(),
-                    preview.stats(), request.createdBy(), now, now, tagging);
+                    preview.stats(), request.createdBy(), now, now, tagging, icdId);
             put(record);
             return record;
         });
@@ -316,7 +330,8 @@ public class RecordService {
                     if (current == null) continue; // deleted meanwhile
                     Set<String> tags = new LinkedHashSet<>(current.tagIds());
                     tags.addAll(capture.tagIds());
-                    put(current.withTagging(capture.tagging(), List.copyOf(tags)));
+                    // an event scan brings no statistics: keep the record's own
+                    put(current.withTagging(capture.tagging() == null ? current.tagging() : capture.tagging(), List.copyOf(tags)));
                     updated.add(current.id());
                 }
                 return updated;
@@ -330,7 +345,7 @@ public class RecordService {
         try {
             CreateRequest request = new CreateRequest(upload.id(), null, recordName(capture.name()), capture.description(),
                     capture.categoryId(), capture.tagIds(), capture.ports(), null, capture.startUs(), capture.endUs(),
-                    capture.createdBy(), "NEW_NAME");
+                    capture.createdBy(), "NEW_NAME", capture.icdId());
             return new TaggedSave(false, List.of(create(request, capture.tagging()).id()));
         } finally {
             uploads.discard(upload.id()); // nothing to do once stored; deletes the file if saving failed
@@ -397,15 +412,18 @@ public class RecordService {
         Integer ip = old.ip() == null ? null : Ipv4Packet.parseIp(old.ip());
         RecordStats stats = compute(stored(file), category.mode(), old.ports(), ip, range).stats();
         if (stats.messageCount() == 0) throw ApiException.unprocessable("NO_MESSAGES", "No messages in the selected range");
+        String newIcdId = Strings.blankToNull(request.icdId());
+        if (newIcdId != null) icds.require(newIcdId);
 
         return catalog.mutate(() -> {
             if (findByName(name, id) != null) throw nameExists("NAME_EXISTS", name, "Name already used");
             Record current = catalog.requireRecord(id);
             catalog.requireCategory(categoryId); // may have been deleted meanwhile
             List<String> tagIds = request.tagIds() == null ? current.tagIds() : validTags(request.tagIds());
+            String icdId = request.icdId() == null ? current.icdId() : newIcdId;
             Record record = new Record(id, current.fileId(), name, Strings.trimToEmpty(request.description()),
                     categoryId, tagIds, current.ports(), current.ip(), range.startUs(), range.endUs(), stats,
-                    current.createdBy(), current.createdAtMs(), System.currentTimeMillis(), current.tagging());
+                    current.createdBy(), current.createdAtMs(), System.currentTimeMillis(), current.tagging(), icdId);
             put(record);
             return record;
         });
@@ -492,13 +510,20 @@ public class RecordService {
 
     // ------------------------------------------------------------------ helpers
 
-    /** Deletes the record, and its pcap file too when no other record uses it. */
+    /** Deletes the record (and takes it out of its events), and its pcap file too when no other record uses it. */
     private void deleteRecordAndOrphanFile(String id) {
         Record record = repo.record(id);
         if (record == null) return;
 
         writeToStorage(() -> {
             repo.deleteRecord(id);
+
+            for (Event event : repo.events()) {
+                if (!event.recordIds().contains(id)) continue;
+                List<String> remaining = event.recordIds().stream().filter(other -> !other.equals(id)).toList();
+                repo.putEvent(new Event(event.id(), event.name(), event.description(), event.fromUs(), event.toUs(), remaining,
+                        event.createdBy(), event.createdAtMs(), System.currentTimeMillis()));
+            }
             boolean stillUsed = repo.records().stream().anyMatch(other -> other.fileId().equals(record.fileId()));
 
             if (!stillUsed) {

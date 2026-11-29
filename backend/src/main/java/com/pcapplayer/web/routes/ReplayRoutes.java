@@ -18,11 +18,14 @@ public final class ReplayRoutes {
         }
     }
 
-    /** @param playlistName optional: the saved playlist being played, so History can show and filter by it */
-    record StartBody(List<ItemBody> items, boolean playlist, String playlistName, String startedBy) {
+    /**
+     * @param playlistName optional: the saved playlist being played, so History can show and filter by it
+     * @param speed        optional: recorded time played per real time; missing = 1 (as recorded)
+     */
+    record StartBody(List<ItemBody> items, boolean playlist, String playlistName, String startedBy, Double speed) {
     }
 
-    record GroupBody(List<ItemBody> items, String startedBy) {
+    record GroupBody(List<ItemBody> items, String startedBy, Double speed) {
     }
 
     record StopBody(String by) {
@@ -37,6 +40,11 @@ public final class ReplayRoutes {
     private ReplayRoutes() {
     }
 
+    /** Not given = as recorded. */
+    private static double speedOf(Double speed) {
+        return speed == null ? 1 : speed;
+    }
+
     private static List<ItemRequest> toRequests(List<ItemBody> items) {
         return items == null ? List.of() : items.stream().map(ItemBody::toRequest).toList();
     }
@@ -46,12 +54,13 @@ public final class ReplayRoutes {
 
         router.post("/api/sessions").handler(context -> http.blockingCreated(context, () -> {
             StartBody body = Http.body(context, StartBody.class);
-            return engine.start(toRequests(body.items()), body.playlist(), Strings.blankToNull(body.playlistName()), body.startedBy());
+            return engine.start(toRequests(body.items()), body.playlist(), Strings.blankToNull(body.playlistName()), body.startedBy(),
+                    speedOf(body.speed()));
         }));
         // "Play together": up to 10 single replays started at once, all or nothing
         router.post("/api/sessions/group").handler(context -> http.blockingCreated(context, () -> {
             GroupBody body = Http.body(context, GroupBody.class);
-            return engine.startGroup(toRequests(body.items()), body.startedBy());
+            return engine.startGroup(toRequests(body.items()), body.startedBy(), speedOf(body.speed()));
         }));
         router.post("/api/sessions/:id/stop").handler(context -> http.blockingVoid(context, () ->
                 engine.stop(context.pathParam("id"), Http.body(context, StopBody.class).by())));

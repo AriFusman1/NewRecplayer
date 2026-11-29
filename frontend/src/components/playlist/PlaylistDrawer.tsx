@@ -11,6 +11,7 @@ import { formatMs } from '../../util/time';
 import { msToSeconds, secondsToMs, targetValid, toItemRequest } from '../../util/target';
 import { rememberTargets } from '../../util/targetMemory';
 import { ModeBadge } from '../common/Badges';
+import { SpeedSelect } from '../playback/SpeedSelect';
 import { Icon } from '../common/Icon';
 import { Confirm, Modal } from '../common/Modal';
 import { RecordPicker } from '../records/RecordPicker';
@@ -46,10 +47,12 @@ export function PlaylistDrawer({ onClose }: { onClose: () => void }) {
   const allValid = rows.length > 0 && !anyMissing && rows.every((row) => targetValid(row.mode!, row.draftItem.host, row.draftItem.port));
 
   const full = useRoom().blockedFor(1);
+  /** As recorded unless chosen otherwise; the pauses between items keep their length. */
+  const [speed, setSpeed] = useState(1);
 
   const play = async () => {
     // History records the saved playlist's name (an unsaved draft has none)
-    if (await run(() => api.start(draft, true, nickname, saved?.name ?? null), t('playlist.play'))) {
+    if (await run(() => api.start(draft, true, nickname, saved?.name ?? null, speed), t('playlist.play'))) {
       rememberTargets(draft);
       onClose();
     }
@@ -118,6 +121,7 @@ export function PlaylistDrawer({ onClose }: { onClose: () => void }) {
         <div className="drawer-foot">
           <button className="btn ghost" disabled={!items.length} onClick={clear}>{t('playlist.clear')}</button>
           <div className="grow" />
+          <SpeedSelect value={speed} onChange={setSpeed} />
           {/* a playlist plays one item at a time, so it needs one free slot */}
           <span title={full ?? undefined}>
             <button className="btn primary" disabled={!allValid || busy || full !== null} onClick={play}><Icon name="play" size={12} />{t('playlist.play')}</button>

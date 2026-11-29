@@ -9,7 +9,8 @@ results with their counts.
 Example: 30 pcaps and the rule "at least 10 Track messages where `targets[*].kind = AIR`". 5 files
 match. Those 5 become records, each with the count of every message type in it.
 
-The design is in [auto-tagging-plan.md](auto-tagging-plan.md).
+The design is in [auto-tagging-plan.md](auto-tagging-plan.md). The same engine also runs the archive scans of
+[events](events.md), which look for relevant data in a time range instead of matching rules.
 
 ## Trying it with the demo
 

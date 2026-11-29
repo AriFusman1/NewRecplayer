@@ -27,6 +27,7 @@ const PATHS: Record<string, string> = {
   user: 'M12 12a4 4 0 100-8 4 4 0 000 8zm-7 9a7 7 0 0114 0',
   layers: 'M12 3l9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   filter: 'M3 5h18l-7 8v6l-4 2v-8z',
+  bolt: 'M13 3L4 14h7l-1 7 9-11h-7z',
 };
 
 export function Icon({ name, size = 16, className }: { name: keyof typeof PATHS | string; size?: number; className?: string }) {

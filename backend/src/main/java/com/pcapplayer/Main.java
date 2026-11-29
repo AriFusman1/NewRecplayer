@@ -65,7 +65,8 @@ public final class Main {
         // The catalog notifies the hub of changes, and the hub stores history in the catalog.
         AtomicReference<LiveHub> hubRef = new AtomicReference<>();
         CatalogService catalog = new CatalogService(repo, uploads, cache, extractor, IcdRegistry.withBuiltIns(),
-                config.histogram().maxBins(), Clock.systemUTC(), () -> hubRef.get().catalogChanged());
+                config.histogram().maxBins(), Math.max(1, config.events().maxRecords()), Clock.systemUTC(),
+                () -> hubRef.get().catalogChanged());
         LiveHub hub = new LiveHub(entry -> storeHistory(catalog, entry));
         hubRef.set(hub);
         ReplayEngine engine = new ReplayEngine(catalog.scriptSource(), hub,
@@ -78,7 +79,8 @@ public final class Main {
         TagJobService tagJobs = new TagJobService(repo, catalog, archive, extractionSettings,
                 new TagJobService.Settings(config.autoTag().maxFilesPerRun(), Math.max(1, config.autoTag().workers()),
                         Math.max(1, config.autoTag().maxConcurrentJobs()), config.autoTag().floatTolerance(), work,
-                        TimeUnit.MINUTES.toMillis(config.upload().expireMinutes())),
+                        TimeUnit.MINUTES.toMillis(config.upload().expireMinutes()),
+                        TimeUnit.MINUTES.toMicros(Math.max(0, config.events().archiveMarginMinutes()))),
                 Clock.systemUTC());
 
         Vertx vertx = Vertx.vertx(new VertxOptions()

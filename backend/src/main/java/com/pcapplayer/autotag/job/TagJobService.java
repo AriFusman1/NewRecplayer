@@ -47,10 +47,12 @@ public class TagJobService {
     static final String UPLOAD_ABANDONED = "upload abandoned";
 
     /**
-     * @param uploadExpireMs a job still UPLOADING after this long is failed and its files deleted
+     * @param uploadExpireMs       a job still UPLOADING after this long is failed and its files deleted
+     * @param eventArchiveMarginUs an event scan of an archive folder pre-selects the objects whose LastModified is within
+     *                             the event's range widened by this much on both sides
      */
     public record Settings(int maxFilesPerRun, int workers, int maxConcurrentJobs, double floatTolerance, Path workDir,
-                           long uploadExpireMs) {
+                           long uploadExpireMs, long eventArchiveMarginUs) {
     }
 
     /**
@@ -60,10 +62,16 @@ public class TagJobService {
      * @param keys   for ARCHIVE_FILES: the chosen keys
      * @param folder for folder sources: the folder (archive prefix, or the local folder's name for display)
      * @param fromUs time span start (epoch µs, inclusive); with toUs, for folder sources
+     * @param purpose     null = TAG
+     * @param eventFromUs for an event scan: the event's start (epoch µs); with eventToUs
      */
     public record CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
                                 List<JobInput> files, List<String> keys, String folder, boolean recursive, Long fromUs, Long toUs,
-                                String createdBy) {
+                                String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs) {
+
+        EJobPurpose purposeOrTag() {
+            return purpose == null ? EJobPurpose.TAG : purpose;
+        }
     }
 
     private final CatalogRepository repo;
@@ -84,7 +92,7 @@ public class TagJobService {
         this.settings = settings;
         this.clock = clock;
         this.jobsDir = settings.workDir().resolve("tagjobs");
-        FileTagger tagger = new FileTagger(extraction, catalog.records(), catalog.taxonomy(), new Object(), clock);
+        FileTagger tagger = new FileTagger(extraction, catalog.records(), catalog.taxonomy(), catalog.icds(), new Object(), clock);
         this.runner = new TagJobRunner(tagger, settings.workers(), settings.floatTolerance(), clock);
         this.queue = Executors.newFixedThreadPool(settings.maxConcurrentJobs(), task -> {
             Thread thread = new Thread(task, "tag-job");
@@ -115,23 +123,27 @@ public class TagJobService {
         if (request == null || request.kind() == null) throw ApiException.badRequest("TAGJOB_SOURCE_REQUIRED", "Choose where the files come from");
         Category category = request.categoryId() == null ? null : repo.category(request.categoryId());
         if (category == null) throw ApiException.notFound("Category");
-        IcdDefinition icd = icdOf(category);
-        List<TagRule> rules = catalog.tagRules().rulesForRun(category.id(), request.ruleIds(), IcdTreeBuilder.of(icd));
-        List<JobInput> inputs = inputsOf(request);
+        EJobPurpose purpose = request.purposeOrTag();
+        EventScan event = purpose == EJobPurpose.EVENT_SCAN ? eventScanOf(request) : null;
+        // an event scan needs no rules, and without a category ICD it detects each file's ICD
+        IcdDefinition icd = event != null ? catalog.icds().find(category.icdId()) : icdOf(category);
+        List<TagRule> rules = event != null ? List.of()
+                : catalog.tagRules().rulesForRun(category.id(), request.ruleIds(), IcdTreeBuilder.of(icd));
+        TimeSpan span = event != null ? widened(event) : span(request);
+        List<JobInput> inputs = inputsOf(request, span);
         if (inputs.isEmpty()) throw ApiException.unprocessable("TAGJOB_NO_FILES", "The selection contains no files");
 
         if (inputs.size() > settings.maxFilesPerRun()) {
             throw ApiException.unprocessable("TAGJOB_TOO_MANY_FILES", Map.of("count", inputs.size(), "max", settings.maxFilesPerRun()),
                     "Too many files for one run");
         }
-        TimeSpan span = span(request);
         TagJobSource source = new TagJobSource(request.kind(), Strings.blankToNull(request.folder()), request.recursive(),
                 span == null ? null : span.startUs(), span == null ? null : span.endUs());
         long bytes = inputs.stream().mapToLong(JobInput::size).sum();
         ETagJobStatus status = request.kind().local() ? ETagJobStatus.UPLOADING : ETagJobStatus.PENDING;
-        TagJob job = new TagJob(UUID.randomUUID().toString(), category.id(), category.name(), icd.id(), source, rules,
-                request.evaluateOnly(), Strings.trimToEmpty(request.createdBy()), status, null, 0, bytes, 0, clock.millis(), 0, 0,
-                inputs, List.of());
+        TagJob job = new TagJob(UUID.randomUUID().toString(), category.id(), category.name(), icd == null ? null : icd.id(), source,
+                rules, event == null && request.evaluateOnly(), Strings.trimToEmpty(request.createdBy()), status, null, 0, bytes, 0,
+                clock.millis(), 0, 0, inputs, List.of(), purpose, event);
         LiveJob liveJob = new LiveJob(job, jobsDir.resolve(job.id()));
 
         try {
@@ -223,9 +235,15 @@ public class TagJobService {
         return archive.preview(objects);
     }
 
-    /** Every job, newest first, without per-file details. */
+    /** Every auto-tagging job, newest first, without per-file details. */
     public List<TagJobSummary> list() {
+        return list(EJobPurpose.TAG);
+    }
+
+    /** Every job with this purpose, newest first, without per-file details. */
+    public List<TagJobSummary> list(EJobPurpose purpose) {
         List<TagJob> jobs = new ArrayList<>(repo.tagJobs());
+        jobs.removeIf(job -> job.purpose() != purpose);
         jobs.replaceAll(job -> live.containsKey(job.id()) ? live.get(job.id()).snapshot() : job);
         jobs.sort(Comparator.comparingLong(TagJob::createdAtMs).reversed());
         return jobs.stream().map(TagJobSummary::of).toList();
@@ -252,7 +270,8 @@ public class TagJobService {
             TagJobRunner.Outcome outcome;
 
             try {
-                outcome = category == null || icd == null
+                boolean icdMissing = icd == null && (job.purpose() == EJobPurpose.TAG || job.icdId() != null);
+                outcome = category == null || icdMissing
                         ? new TagJobRunner.Outcome(ETagJobStatus.FAILED, "the category or its ICD was deleted")
                         : runner.run(liveJob, category.mode(), icd, missingAsFailures(liveJob, source), this::save);
             } catch (RuntimeException e) {
@@ -276,7 +295,8 @@ public class TagJobService {
         };
     }
 
-    private List<JobInput> inputsOf(CreateRequest request) {
+    /** @param span for an archive folder: only objects last modified inside it (null = all) */
+    private List<JobInput> inputsOf(CreateRequest request, TimeSpan span) {
         return switch (request.kind()) {
             case LOCAL_FILES, LOCAL_FOLDER -> {
                 List<JobInput> files = request.files() == null ? List.of() : request.files();
@@ -285,7 +305,7 @@ public class TagJobService {
                         .toList();
             }
             case ARCHIVE_FILES -> toInputs(archive.selectFiles(request.keys()));
-            case ARCHIVE_FOLDER -> toInputs(archive.selectFolder(request.folder(), request.recursive(), span(request)));
+            case ARCHIVE_FOLDER -> toInputs(archive.selectFolder(request.folder(), request.recursive(), span));
         };
     }
 
@@ -299,6 +319,22 @@ public class TagJobService {
         long to = request.toUs() == null ? Long.MAX_VALUE : request.toUs();
         if (from > to) throw ApiException.unprocessable("INVALID_TIME_RANGE", "The span starts after it ends");
         return new TimeSpan(from, to);
+    }
+
+    /** The event's range; an event scan reads the archive only (local files go through the Upload page). */
+    private static EventScan eventScanOf(CreateRequest request) {
+        if (request.kind().local()) throw ApiException.unprocessable("EVENT_SCAN_ARCHIVE_ONLY", "An event scan reads archive files");
+        if (request.eventFromUs() == null || request.eventToUs() == null) {
+            throw ApiException.unprocessable("TIME_REQUIRED", Map.of("field", "eventFromUs"), "Give the event's start and end");
+        }
+        if (request.eventFromUs() > request.eventToUs()) throw ApiException.unprocessable("INVALID_TIME_RANGE", "The event starts after it ends");
+        return new EventScan(request.eventFromUs(), request.eventToUs());
+    }
+
+    /** A file is written when its capture ends, so its LastModified may be a while after the event: widen the range. */
+    private TimeSpan widened(EventScan event) {
+        long margin = settings.eventArchiveMarginUs();
+        return new TimeSpan(event.fromUs() - margin, event.toUs() + margin);
     }
 
     private IcdDefinition icdOf(Category category) {

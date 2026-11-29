@@ -2,7 +2,7 @@ import type {
   Catalog, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
   Session, Tag, UploadResult, IcdSummary, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
   DecodeReport, TagRule, TagRulesView, TagJob, TagJobSummary, CreateTagJob, ArchiveFolder, ArchivePreview,
-  AutoTagCapabilities, FileStatus,
+  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, EventSearchResult, CreateEvent, PcapEvent,
 } from './types';
 
 /** An error answer from the backend: `code` is translated by the UI. */
@@ -53,6 +53,8 @@ export interface CreateBody extends DraftBody {
   tagIds: string[];
   createdBy: string;
   resolution: 'NEW_NAME' | null;
+  /** The record's own ICD; null = the category's. */
+  icdId?: string | null;
 }
 
 /** The category must have the record's connection mode. */
@@ -63,6 +65,8 @@ export interface UpdateBody {
   endUs: number;
   categoryId: string;
   tagIds: string[];
+  /** Omitted = keep; '' = back to the category's ICD; otherwise the record's own ICD. */
+  icdId?: string;
 }
 
 export const api = {
@@ -123,11 +127,12 @@ export const api = {
 
   sessions: () => call<Session[]>('GET', '/api/sessions'),
   /** `playlistName`: the saved playlist being played (recorded in History), if any. */
-  start: (items: ItemRequest[], playlist: boolean, startedBy: string, playlistName: string | null = null) =>
-    call<Session>('POST', '/api/sessions', { items, playlist, startedBy, playlistName }),
+  /** `speed`: 1 = as recorded (the default), 2 = twice as fast. */
+  start: (items: ItemRequest[], playlist: boolean, startedBy: string, playlistName: string | null = null, speed = 1) =>
+    call<Session>('POST', '/api/sessions', { items, playlist, startedBy, playlistName, speed }),
   /** "Play together": one replay per item, all starting at once; nothing starts if any target fails. */
-  startGroup: (items: ItemRequest[], startedBy: string) =>
-    call<Session[]>('POST', '/api/sessions/group', { items, startedBy }),
+  startGroup: (items: ItemRequest[], startedBy: string, speed = 1) =>
+    call<Session[]>('POST', '/api/sessions/group', { items, startedBy, speed }),
   stop: (id: string, by: string) => call<void>('POST', `/api/sessions/${id}/stop`, { by }),
   seek: (id: string, positionUs: number, by: string) =>
     call<void>('POST', `/api/sessions/${id}/seek`, { positionUs, by }),
@@ -140,6 +145,16 @@ export const api = {
   uploadIcd: (jsonText: string) => send<IcdSummary>('POST', '/api/icds', jsonText),
   deleteIcd: (id: string) => call<void>('DELETE', `/api/icds/${encodeURIComponent(id)}`),
   icdJsonUrl: (id: string) => `/api/icds/${encodeURIComponent(id)}/json`,
+  saveIcdSettings: (icdId: string, settings: Omit<IcdSettings, 'icdId'>) =>
+    call<IcdSettings>('PUT', `/api/icds/${encodeURIComponent(icdId)}/settings`, settings),
+  /** Record id → distinct tracks, for the records whose ICD has a track ID field. */
+  trackCounts: () => call<Record<string, number>>('GET', '/api/records/track-counts'),
+  /** Gives the records this ICD; null = back to their category's. */
+  setRecordsIcd: (recordIds: string[], icdId: string | null) =>
+    call<{ updated: number }>('POST', '/api/records/icd', { recordIds, icdId }),
+  /** Decodes each record with every ICD; with `apply`, the best fit is saved as the record's ICD. */
+  detectIcds: (recordIds: string[], apply: boolean) =>
+    call<RecordDetection[]>('POST', '/api/records/detect-icd', { recordIds, apply }),
   setCategoryIcd: (categoryId: string, icdId: string | null) =>
     call<Category>('PUT', `/api/categories/${categoryId}/icd`, { icdId }),
   timeFix: (categoryId: string) => call<TimeFixView>('GET', `/api/categories/${categoryId}/timefix`),
@@ -174,7 +189,14 @@ export const api = {
   /** How many archive files a selection holds (and whether it is over the limit). */
   archivePreview: (request: CreateTagJob) => call<ArchivePreview>('POST', '/api/archive/preview', request),
 
-  tagJobs: () => call<TagJobSummary[]>('GET', '/api/tag-jobs'),
+  tagJobs: (purpose: JobPurpose = 'TAG') => call<TagJobSummary[]>('GET', `/api/tag-jobs?purpose=${purpose}`),
+
+  /** Catalog records overlapping the range, each judged relevant or not with its ICD's keep-alive types. */
+  searchEvent: (fromUs: number, toUs: number) => call<EventSearchResult>('POST', '/api/events/search', { fromUs, toUs }),
+  createEvent: (body: CreateEvent) => call<PcapEvent>('POST', '/api/events', body),
+  updateEvent: (id: string, body: { name?: string; description?: string; recordIds?: string[] }) =>
+    call<PcapEvent>('PUT', `/api/events/${id}`, body),
+  deleteEvent: (id: string) => call<void>('DELETE', `/api/events/${id}`),
   tagJob: (id: string, status?: FileStatus) =>
     call<TagJob>('GET', `/api/tag-jobs/${id}${status ? `?status=${status}` : ''}`),
   createTagJob: (request: CreateTagJob) => call<TagJob>('POST', '/api/tag-jobs', request),

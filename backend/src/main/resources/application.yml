@@ -74,6 +74,11 @@ archive-s3:
   # the archive browser starts here and cannot go above it, e.g. "recordings/"
   root-prefix: ""
 
+events:
+  # an event search checks at most this many records that overlap its time range
+  max-records: 200
+  # archive files are pre-selected by their S3 LastModified within the range widened by this much
+  archive-margin-minutes: 60
 auto-tag:
   # a run over more files than this is refused before it starts (about 10 MB per pcap: 5 GB)
   max-files-per-run: 500

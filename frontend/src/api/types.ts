@@ -52,6 +52,8 @@ export interface PcapRecord {
   updatedAtMs: number;
   /** Message statistics and matched rules from auto-tagging; null for records made by hand. */
   tagging: TaggingStats | null;
+  /** The record's own ICD; null = its category's. */
+  icdId: string | null;
 }
 
 export interface MessageTypeCount {
@@ -104,6 +106,82 @@ export interface Catalog {
   records: PcapRecord[];
   files: FileView[];
   playlists: SavedPlaylist[];
+  events: PcapEvent[];
+}
+
+/** Records of several sources from the same time (for example several sensors that saw one rocket). */
+export interface PcapEvent {
+  id: string;
+  name: string;
+  description: string;
+  fromUs: number;
+  toUs: number;
+  recordIds: string[];
+  createdBy: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type Relevance = 'RELEVANT' | 'ONLY_KEEPALIVE' | 'NO_ICD' | 'NO_DATA_IN_RANGE';
+
+export interface TypeCount {
+  opcode: number;
+  name: string;
+  count: number;
+  keepAlive: boolean;
+}
+
+/** One record that overlaps an event search's range. */
+export interface EventSearchRow {
+  recordId: string;
+  recordName: string;
+  categoryId: string;
+  /** The ICD it was judged with; null for NO_ICD. */
+  icdId: string | null;
+  /** True when icdId was detected (the record and its category have none). */
+  icdDetected: boolean;
+  detectedScore: number;
+  relevance: Relevance;
+  relevantCount: number;
+  keepAliveCount: number;
+  firstRelevantUs: number | null;
+  lastRelevantUs: number | null;
+  overlapStartUs: number;
+  overlapEndUs: number;
+  counts: TypeCount[];
+}
+
+export interface EventSearchResult {
+  fromUs: number;
+  toUs: number;
+  rows: EventSearchRow[];
+  truncated: boolean;
+  maxRecords: number;
+}
+
+export interface CreateEvent {
+  name: string;
+  description: string;
+  fromUs: number;
+  toUs: number;
+  recordIds: string[];
+  /** Record id → ICD id: the detected ICDs to save on the records. */
+  assignIcds: Record<string, string>;
+  createdBy: string;
+}
+
+export interface IcdCandidate {
+  icdId: string;
+  icdName: string;
+  score: number;
+  messages: number;
+}
+
+export interface RecordDetection {
+  recordId: string;
+  recordName: string;
+  detection: { best: IcdCandidate | null; candidates: IcdCandidate[] };
+  applied: boolean;
 }
 
 export interface Endpoint {
@@ -218,6 +296,8 @@ export interface Session {
   sleepRemainingMs: number;
   log: LogLine[];
   group: SessionGroup | null;
+  /** Recorded time played per real time: 1 = as recorded. */
+  speed: number;
 }
 
 export interface HistoryEntry {
@@ -241,6 +321,8 @@ export interface HistoryEntry {
   failureParams: Record<string, unknown> | null;
   /** `name` is the saved playlist's name; null for an unsaved draft (and runs from before names were recorded). */
   playlist: { sessionId: string; index: number; total: number; name?: string | null } | null;
+  /** How fast it played; null in entries from before speeds existed (they played as recorded). */
+  speed?: number | null;
 }
 
 /** One item to play (single replay = one item). */
@@ -264,6 +346,20 @@ export interface IcdSummary {
   messageCount: number;
   /** Ids of the categories using it. */
   usedBy: string[];
+  /** Records that have it as their own ICD. */
+  recordCount: number;
+  settings: IcdSettings;
+}
+
+/** Per ICD: where its records play by default, and its keep-alive message types. */
+export interface IcdSettings {
+  icdId: string;
+  defaultHost: string | null;
+  defaultPort: number | null;
+  keepAliveOpcodes: number[];
+  /** The message that reports tracks, with the field that identifies a track (e.g. targets[*].targetId). */
+  trackOpcode: number | null;
+  trackIdPath: string | null;
 }
 
 export type TreeNodeKind = 'HEADER' | 'STRUCT' | 'PRIMITIVE' | 'ENUM' | 'STRING' | 'BITFIELD' | 'BIT' | 'PADDING';
@@ -398,8 +494,18 @@ export interface TagRulesView {
 
 export type SourceKind = 'LOCAL_FILES' | 'LOCAL_FOLDER' | 'ARCHIVE_FILES' | 'ARCHIVE_FOLDER';
 export type JobStatus = 'PENDING' | 'UPLOADING' | 'RUNNING' | 'DONE' | 'CANCELLED' | 'FAILED';
-export type FileStatus = 'MATCHED_SAVED' | 'MATCHED_EXISTING_UPDATED' | 'MATCHED' | 'NOT_MATCHED' | 'NOT_A_PCAP' | 'FAILED';
-export const FILE_STATUSES: FileStatus[] = ['MATCHED_SAVED', 'MATCHED_EXISTING_UPDATED', 'MATCHED', 'NOT_MATCHED', 'NOT_A_PCAP', 'FAILED'];
+export type FileStatus = 'MATCHED_SAVED' | 'MATCHED_EXISTING_UPDATED' | 'MATCHED' | 'NOT_MATCHED' | 'OUT_OF_RANGE' | 'NO_ICD'
+  | 'NOT_A_PCAP' | 'FAILED';
+
+/** TAG: auto-tagging by rules. EVENT_SCAN: archive files checked for relevant data in an event's range. */
+export type JobPurpose = 'TAG' | 'EVENT_SCAN';
+
+export interface EventScan {
+  fromUs: number;
+  toUs: number;
+}
+export const FILE_STATUSES: FileStatus[] = ['MATCHED_SAVED', 'MATCHED_EXISTING_UPDATED', 'MATCHED', 'NOT_MATCHED', 'OUT_OF_RANGE', 'NO_ICD',
+  'NOT_A_PCAP', 'FAILED'];
 
 export interface TagJobSource {
   kind: SourceKind;
@@ -429,13 +535,16 @@ export interface FileResult {
   matchedRules: string[];
   recordIds: string[];
   error: string | null;
+  /** The ICD the file was decoded with (detected in an event scan whose category has none). */
+  icdId: string | null;
 }
 
 export interface TagJob {
   id: string;
   categoryId: string;
   categoryName: string;
-  icdId: string;
+  /** Null only for an event scan whose category has no ICD. */
+  icdId: string | null;
   source: TagJobSource;
   rules: TagRule[];
   evaluateOnly: boolean;
@@ -450,6 +559,8 @@ export interface TagJob {
   endedAtMs: number;
   inputs: JobInput[];
   results: FileResult[];
+  purpose: JobPurpose;
+  eventScan: EventScan | null;
 }
 
 export interface TagJobSummary {
@@ -470,6 +581,8 @@ export interface TagJobSummary {
   startedAtMs: number;
   endedAtMs: number;
   statusCounts: Partial<Record<FileStatus, number>>;
+  purpose: JobPurpose;
+  eventScan: EventScan | null;
 }
 
 export interface CreateTagJob {
@@ -484,6 +597,9 @@ export interface CreateTagJob {
   fromUs?: number | null;
   toUs?: number | null;
   createdBy: string;
+  purpose?: JobPurpose;
+  eventFromUs?: number;
+  eventToUs?: number;
 }
 
 export interface ArchiveObject {

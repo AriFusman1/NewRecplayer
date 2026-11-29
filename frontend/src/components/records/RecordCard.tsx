@@ -1,4 +1,5 @@
 import { memo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { PcapRecord, Tag } from '../../api/types';
 import { useI18n } from '../../i18n';
@@ -20,12 +21,14 @@ interface Props {
   /** Given in selection mode (bulk tagging): the card shows a checkbox and a click toggles it. */
   onToggleSelect?: (recordId: string) => void;
   selected?: boolean;
+  /** Distinct tracks, once the Player has counted them (its ICD has a track field). */
+  trackCount?: number;
 }
 
 /** One record with all its info and actions. Memoized: the player page re-renders on every keystroke. */
-export const RecordCard = memo(function RecordCard({ record, onToggleSelect, selected = false }: Props) {
+export const RecordCard = memo(function RecordCard({ record, onToggleSelect, selected = false, trackCount }: Props) {
   const { t } = useI18n();
-  const { catalog, categoryById, tagById, fileById } = useCatalog();
+  const { catalog, categoryById, tagById, fileById, eventsByRecord } = useCatalog();
   const { add } = usePlaylist();
   const { toast } = useFeedback();
   const { run } = useAction();
@@ -37,6 +40,7 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
   const file = fileById.get(record.fileId);
   const stats = record.stats;
   const tags = record.tagIds.map((id) => tagById.get(id)).filter((tag): tag is Tag => tag !== undefined);
+  const events = eventsByRecord.get(record.id) ?? [];
   if (!category) return null;
 
   /** The delete prompt says whether the capture file goes too: it stays while other records use it. */
@@ -77,13 +81,28 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
         <Meta label={t('card.duration')} value={<span className="ltr">{formatDuration(stats.durationUs)}</span>} />
         <Meta label={t('card.messages')} value={<>{formatNumber(stats.messageCount)} · {formatBytes(stats.bytes)}{stats.protocol === 'TCP' && <span className="muted"> · {t('card.connections', { n: stats.connections })}</span>}</>} />
         <Meta label={t('card.ports')} value={<span className="mono">{record.ports.join(', ')}</span>} />
+        {trackCount !== undefined && <Meta label={t('card.tracks')} value={<span className="strong">{trackCount}</span>} />}
         <Meta label={t('card.ip')} value={record.ip ? <span className="mono ltr">{record.ip}</span> : <span className="muted">{t('card.allIps')}</span>} />
         <Meta label={t('card.file')} value={file ? <span className="ellipsis" title={file.originalName}>{file.originalName} · {formatBytes(file.size)}</span> : '—'} wide />
+        <Meta label={t('card.icd')} value={record.icdId
+          ? <span className="mono ltr">{record.icdId}</span>
+          : category.icdId
+            ? <><span className="mono ltr">{category.icdId}</span> <span className="muted small">({t('card.icdFromCategory')})</span></>
+            : <span className="muted">{t('card.noIcd')}</span>} wide />
       </div>
       {tags.length > 0 && (
         <div className="rc-tags" aria-label={t('upload.tags')}>
           <Icon name="tag" size={13} />
           {tags.map((tag) => <span key={tag.id} className="tag-pill"><bdi>{tag.name}</bdi></span>)}
+        </div>
+      )}
+      {events.length > 0 && (
+        <div className="rc-tags" aria-label={t('card.events')}>
+          <Icon name="bolt" size={13} />
+          {events.map((event) => (
+            <Link key={event.id} className="chip event" to={`/?event=${event.id}`} title={t('card.showEvent')}
+              onClick={(e) => e.stopPropagation()}><bdi>{event.name}</bdi></Link>
+          ))}
         </div>
       )}
       {record.tagging && (

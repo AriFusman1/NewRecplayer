@@ -33,6 +33,10 @@ import java.util.concurrent.Executors;
  */
 public class ReplayEngine {
 
+    /** Slowest and fastest replay speeds (recorded time per real time). */
+    public static final double MIN_SPEED = 0.1;
+    public static final double MAX_SPEED = 100;
+
     /**
      * @param maxActiveReplays      replays running at once, all users together
      * @param groupConnectTimeoutMs how long a group waits for its TCP clients to connect
@@ -137,8 +141,17 @@ public class ReplayEngine {
 
     /** @param playlistName the saved playlist being played, recorded in history; null for a draft or a single replay */
     public SessionView start(List<ItemRequest> requests, boolean playlist, String playlistName, String startedBy) {
+        return start(requests, playlist, playlistName, startedBy, 1);
+    }
+
+    /**
+     * @param speed recorded time played per real time: 1 = as recorded (the default), up to {@link #MAX_SPEED}
+     * @throws ReplayFailure INVALID_SPEED, and the codes of {@link #start(List, boolean, String)}
+     */
+    public SessionView start(List<ItemRequest> requests, boolean playlist, String playlistName, String startedBy, double speed) {
         if (requests.isEmpty()) throw new ReplayFailure("EMPTY_PLAYLIST", Map.of(), "Nothing to play");
-        ReplaySession session = new ReplaySession(this, playlist, playlistName, startedBy, toItems(requests));
+        requireSpeed(speed);
+        ReplaySession session = new ReplaySession(this, playlist, playlistName, startedBy, toItems(requests), speed);
         activeReplays.take(1); // a playlist plays one item at a time, so it takes one slot
 
         try {
@@ -161,6 +174,13 @@ public class ReplayEngine {
      *                       INVALID_TARGET, START_FAILED, SHUTTING_DOWN
      */
     public List<SessionView> startGroup(List<ItemRequest> requests, String startedBy) {
+        return startGroup(requests, startedBy, 1);
+    }
+
+    /** @param speed the same for every record of the group, so they stay together: 1 = as recorded */
+    public List<SessionView> startGroup(List<ItemRequest> requests, String startedBy, double speed) {
+        requireSpeed(speed);
+
         if (requests.size() < MIN_GROUP_SIZE) { // one recording is played with Play, not Play together
             throw new ReplayFailure("GROUP_TOO_SMALL", Map.of("min", MIN_GROUP_SIZE, "requested", requests.size()),
                     "Select at least " + MIN_GROUP_SIZE + " recordings to play together");
@@ -172,7 +192,7 @@ public class ReplayEngine {
 
         try {
             for (ItemRequest request : requests) {
-                ReplaySession session = new ReplaySession(this, false, null, startedBy, toItems(List.of(request)));
+                ReplaySession session = new ReplaySession(this, false, null, startedBy, toItems(List.of(request)), speed);
                 SessionItem item = session.firstItem();
 
                 try {
@@ -432,5 +452,12 @@ public class ReplayEngine {
         locks.values().removeIf(holder -> holder == session);
         activeReplays.release(1);
         changed();
+    }
+
+    private static void requireSpeed(double speed) {
+        if (!(speed >= MIN_SPEED && speed <= MAX_SPEED)) {
+            throw new ReplayFailure("INVALID_SPEED", Map.of("speed", speed, "min", MIN_SPEED, "max", MAX_SPEED),
+                    "Speed must be between " + MIN_SPEED + " and " + MAX_SPEED);
+        }
     }
 }

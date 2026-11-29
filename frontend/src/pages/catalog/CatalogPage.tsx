@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import { MODES, type Category, type IcdSummary, type Mode, type Tag } from '../../api/types';
 import { ModeBadge } from '../../components/common/Badges';
 import { Icon } from '../../components/common/Icon';
 import { Confirm } from '../../components/common/Modal';
-import { IcdsCard } from '../../components/icd/IcdsCard';
 import { useI18n } from '../../i18n';
 import { useCatalog } from '../../state/catalog';
 import { useAction } from '../../state/feedback';
@@ -14,11 +13,11 @@ import { findByName } from '../../util/names';
 import { DeleteCategoryDialog } from './DeleteCategoryDialog';
 
 /**
- * Manage categories (name, fixed connection mode, ICD and its time fixing), global tags and ICDs.
+ * Manage categories (name, fixed connection mode, ICD and its time fixing) and global tags. ICDs have their own page.
  */
 export function CatalogPage() {
   const { t } = useI18n();
-  const { icds, reload } = useIcds();
+  const { icds } = useIcds();
   return (
     <div>
       <div className="page-head"><h1>{t('nav.catalog')}</h1></div>
@@ -26,7 +25,10 @@ export function CatalogPage() {
         <CategoriesCard icds={icds} />
         <div className="stack-lg">
           <TagsCard />
-          <IcdsCard icds={icds} reload={reload} />
+          <section className="card">
+            <div className="card-title"><h2>{t('icd.title')}</h2></div>
+            <p className="small muted">{t('cat.icdsMoved')} <Link to="/icds">{t('nav.icds')}</Link></p>
+          </section>
         </div>
       </div>
     </div>

@@ -12,7 +12,14 @@ public enum EFileStatus {
     /** Matched, in an evaluate-only run: nothing was saved. */
     MATCHED,
 
+    /** No rule matched; in an event scan: no relevant data (only keep-alives, or nothing) in the event's range. */
     NOT_MATCHED,
+
+    /** Event scan: the capture does not overlap the event's time range. */
+    OUT_OF_RANGE,
+
+    /** Event scan: the category has no ICD and none of the ICDs decodes the file. */
+    NO_ICD,
 
     /** Empty, or not a pcap/pcapng once any gzip layer is removed. Not an error. */
     NOT_A_PCAP,

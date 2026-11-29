@@ -2,7 +2,10 @@
 
 Every capture is UDP 10.0.0.30 -> 10.0.0.10:5100, one message per datagram: a Heartbeat (0x01) every
 second, a SystemStatus (0x20) every 2 s, and TargetReports (0x10) at a rate set per scenario. Each scenario
-is shaped so a different rule matches it (see README.md next to this script). Run: python make_dummy.py
+is shaped so a different rule matches it (see README.md next to this script).
+
+event/ holds one event: four sensors recording the same minute (24/11/2026 12:10-12:11 Israel time). Three see a
+target between seconds 20 and 40; the fourth sends only Heartbeats and SystemStatus. Run: python make_dummy.py
 """
 import gzip
 import os
@@ -16,6 +19,9 @@ from gen_samples import eth, ipv4, udp  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'pcaps')
+EVENT_OUT = os.path.join(HERE, 'event')
+EVENT_OFFSET = 600         # the event's minute starts 10 minutes after START
+EVENT_REPORTS = (20, 40)   # seconds into that minute when the target is seen
 HEADER = struct.Struct('>HHI')  # msgType UINT16, msgLength UINT16, sendTime UINT32 (LTime)
 OFF, STANDBY, TRACKING, FAULT = range(4)
 DAY = 86400
@@ -38,6 +44,9 @@ class Scenario:
     firmware: str = 'v1.4.2'
     gzipped: bool = False
     notes: list = field(default_factory=list)
+    source: str = '10.0.0.30'  # the sensor's address
+    report_window: tuple = None  # (from, to) seconds: TargetReports only then; None = the whole capture
+    out: str = OUT
 
 
 def ltime(epoch_seconds):
@@ -85,12 +94,13 @@ def build(scenario):
             payloads.append(heartbeat(step // steps_per_second, start + seconds))
         if step % (2 * steps_per_second) == 5:
             payloads.append(system_status(scenario, step // (2 * steps_per_second), start + seconds))
-        if report_every and step % report_every == 0:
+        in_window = scenario.report_window is None or scenario.report_window[0] <= seconds < scenario.report_window[1]
+        if report_every and in_window and step % report_every == 0:
             payloads.append(target_report(scenario, report_id, start + seconds))
             report_id += 1
         for payload in payloads:
             ident += 1
-            capture.add(seconds + scenario.start_offset, eth(ipv4('10.0.0.30', SERVICE, 17, udp(40000, 5100, payload), ident=ident)))
+            capture.add(seconds + scenario.start_offset, eth(ipv4(scenario.source, SERVICE, 17, udp(40000, 5100, payload), ident=ident)))
     return capture, report_id
 
 
@@ -117,10 +127,25 @@ SCENARIOS = [
              notes=['gzipped; 10 alarm reports and 8 FAULT reports']),
 ]
 
+# one event seen by several sensors: the same minute, each sensor from its own address
+EVENT_SCENARIOS = [
+    Scenario('rocket_sensor_north', start_offset=EVENT_OFFSET, seconds=60, reports_per_second=5, sensor_id=1,
+             source='10.0.0.31', report_window=EVENT_REPORTS, target_name=lambda i, t: f'RKT-{t}', target_count=lambda i: 1,
+             range_m=lambda i, t: 9000 - 120 * i, out=EVENT_OUT, notes=['sensor 1 sees the target from second 20 to 40']),
+    Scenario('rocket_sensor_south', start_offset=EVENT_OFFSET + 1, seconds=59, reports_per_second=5, sensor_id=2,
+             source='10.0.0.32', report_window=EVENT_REPORTS, target_name=lambda i, t: f'RKT-{t}', target_count=lambda i: 1,
+             range_m=lambda i, t: 12000 - 150 * i, out=EVENT_OUT, notes=['sensor 2, starts 1 s later']),
+    Scenario('rocket_sensor_east', start_offset=EVENT_OFFSET, seconds=60, reports_per_second=2, sensor_id=4,
+             source='10.0.0.33', report_window=(25, 40), target_name=lambda i, t: f'RKT-{t}', target_count=lambda i: 1,
+             range_m=lambda i, t: 15000 - 200 * i, out=EVENT_OUT, notes=['sensor 4 sees it later, from second 25']),
+    Scenario('quiet_sensor_west', start_offset=EVENT_OFFSET, seconds=60, reports_per_second=0, sensor_id=5,
+             source='10.0.0.34', out=EVENT_OUT, notes=['heartbeats and SystemStatus only: no relevant data']),
+]
+
 
 def write(scenario):
     capture, reports = build(scenario)
-    path = os.path.join(OUT, scenario.name + ('.pcap.gz' if scenario.gzipped else '.pcap'))
+    path = os.path.join(scenario.out, scenario.name + ('.pcap.gz' if scenario.gzipped else '.pcap'))
     capture.write(path)
     if scenario.gzipped:
         with open(path, 'rb') as raw:
@@ -141,6 +166,11 @@ def main():
     with open(not_a_pcap, 'w', encoding='ascii') as text:
         text.write('This is a text file with a .pcap name: auto tagging reports it as Not a pcap.\n')
     print('not_a_pcap.pcap          (text file)')
+    os.makedirs(EVENT_OUT, exist_ok=True)
+    print('\nevent/ (24/11/2026 12:10:00-12:11:00 Israel time):')
+    for scenario in EVENT_SCENARIOS:
+        name, packets, reports = write(scenario)
+        print(f'{name:24} {packets:4} packets, {reports:3} reports  - {"; ".join(scenario.notes)}')
 
 
 main()

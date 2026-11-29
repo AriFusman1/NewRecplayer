@@ -5,7 +5,7 @@ import com.pcapplayer.common.Secrets;
 /** Typed view of application.yml (kebab-case keys). */
 public record AppConfig(Server server, Storage storage, S3 s3, String workDir, Cache cache, Upload upload,
                         Replay replay, Extraction extraction, History history, HistogramCfg histogram,
-                        ArchiveS3 archiveS3, AutoTag autoTag) {
+                        ArchiveS3 archiveS3, AutoTag autoTag, Events events) {
 
     public record Server(String host, int port) {
     }
@@ -76,6 +76,14 @@ public record AppConfig(Server server, Storage storage, S3 s3, String workDir, C
      * @param maxConcurrentJobs jobs running at once; the others wait in a queue
      * @param floatTolerance    absolute tolerance for float equality in rules
      */
+    /**
+     * @param maxRecords           an event search checks at most this many overlapping records
+     * @param archiveMarginMinutes archive files are pre-selected by S3 LastModified within the event range widened
+     *                             by this much (a file is written when its capture ends)
+     */
+    public record Events(int maxRecords, int archiveMarginMinutes) {
+    }
+
     public record AutoTag(int maxFilesPerRun, int workers, int maxConcurrentJobs, double floatTolerance) {
     }
 }

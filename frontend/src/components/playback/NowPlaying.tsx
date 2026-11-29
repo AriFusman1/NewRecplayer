@@ -12,6 +12,7 @@ import { DEFAULT_PORT, formatTarget, initialHost, msToSeconds, portValid, second
 import { rememberTargets } from '../../util/targetMemory';
 import { formatDuration, formatNumber } from '../../util/time';
 import { ModeBadge } from '../common/Badges';
+import { SpeedBadge } from './SpeedSelect';
 import { Icon } from '../common/Icon';
 import { LiveView, LogView } from './LiveView';
 import { Confirm } from '../common/Modal';
@@ -169,6 +170,7 @@ function GroupCard({ size, sessions }: { size: number; sessions: Session[] }) {
           <div className="row wrap">
             <span className="badge neutral"><Icon name="layers" size={13} />{t('together.card')}</span>
             <span className="title">{t('together.running', { n: sessions.length, m: size })}</span>
+            <SpeedBadge speed={sessions[0].speed} />
           </div>
           <div className="row wrap small muted"><span>{t('now.startedBy', { name: sessions[0].startedBy })}</span></div>
         </div>
@@ -277,6 +279,7 @@ function SessionCard({ session, embedded = false }: { session: Session; embedded
             {session.playlist && <span className="badge neutral"><Icon name="list" size={13} />{t('now.itemOf', { n: session.currentIndex + 1, m: session.items.length })}</span>}
             <span className="title">{item.recordName}</span>
             <ModeBadge mode={item.mode} />
+            <SpeedBadge speed={session.speed} />
             <span className="chip mono ltr">{target}</span>
           </div>
           <div className="row wrap small muted">

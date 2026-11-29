@@ -27,3 +27,9 @@ archive-s3:
   secret-key: "archive-reader-secret"
   path-style: true
   root-prefix: ""
+
+# The init step uploads the demo pcaps today, so their S3 LastModified is today, not the day they were recorded.
+# An event scan pre-selects archive files by LastModified around the event; widen that to a year so the demo
+# files of 24/11/2026 are found. Real archives write each file when its capture ends: keep the default (60).
+events:
+  archive-margin-minutes: 525600

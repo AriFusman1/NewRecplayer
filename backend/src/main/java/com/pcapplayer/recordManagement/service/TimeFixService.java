@@ -93,8 +93,16 @@ public class TimeFixService {
 
     /** The profile playback should use, or null: none saved, empty, or made for another ICD. */
     public TimeFixProfile activeProfile(Category category) {
+        return activeProfile(category, category.icdId());
+    }
+
+    /**
+     * The category's profile for a record whose messages follow {@code icdId} (its own ICD, or the
+     * category's), or null: none saved, empty, or made for another ICD.
+     */
+    public TimeFixProfile activeProfile(Category category, String icdId) {
         TimeFixProfile profile = catalog.repo.profile(category.id());
-        if (profile == null || profile.messages().isEmpty() || !Objects.equals(profile.icdId(), category.icdId())) return null;
+        if (profile == null || profile.messages().isEmpty() || !Objects.equals(profile.icdId(), icdId)) return null;
         return profile;
     }
 

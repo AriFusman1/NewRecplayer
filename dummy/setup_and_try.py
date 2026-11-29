@@ -111,4 +111,5 @@ def main():
     run_job(category_id, ensure_rules(category_id))
 
 
-main()
+if __name__ == '__main__':
+    main()

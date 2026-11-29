@@ -9,7 +9,9 @@ const ITEMS: { to: string; icon: string; label: MessageKey }[] = [
   { to: PLAYING_PATH, icon: 'layers', label: 'nav.playing' },
   { to: '/upload', icon: 'upload', label: 'nav.upload' },
   { to: '/history', icon: 'history', label: 'nav.history' },
+  { to: '/events', icon: 'bolt', label: 'nav.events' },
   { to: '/autotag', icon: 'filter', label: 'nav.autotag' },
+  { to: '/icds', icon: 'file', label: 'nav.icds' },
   { to: '/catalog', icon: 'tag', label: 'nav.catalog' },
 ];
 

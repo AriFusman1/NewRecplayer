@@ -11,6 +11,7 @@ import com.pcapplayer.uploadHandling.UploadService;
 import com.pcapplayer.web.live.LiveHub;
 import com.pcapplayer.web.routes.AutoTagRoutes;
 import com.pcapplayer.web.routes.CatalogRoutes;
+import com.pcapplayer.web.routes.EventRoutes;
 import com.pcapplayer.web.routes.HealthRoutes;
 import com.pcapplayer.web.routes.IcdRoutes;
 import com.pcapplayer.web.routes.ReplayRoutes;
@@ -57,6 +58,7 @@ public class ApiServer {
         });
         CatalogRoutes.mount(router, http, services.catalog(), services.cache());
         IcdRoutes.mount(router, http, services.catalog().icds(), services.catalog().timeFix());
+        EventRoutes.mount(router, http, services.catalog().events());
         AutoTagRoutes.mount(router, http, services.catalog().tagRules(), services.tagJobs(), services.archive());
         ReplayRoutes.mount(router, http, services.engine());
         router.route("/api/*").handler(context -> Http.json(context, Http.NOT_FOUND, Map.of("code", "NOT_FOUND", "message", "No such endpoint")));

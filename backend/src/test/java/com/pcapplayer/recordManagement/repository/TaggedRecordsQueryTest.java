@@ -19,7 +19,7 @@ class TaggedRecordsQueryTest {
     Path dir;
 
     private static Record record(String id, String category, TaggingStats tagging) {
-        return new Record(id, "file", id, "", category, List.of(), List.of(1), null, 0, 1, null, "t", 0, 0, tagging);
+        return new Record(id, "file", id, "", category, List.of(), List.of(1), null, 0, 1, null, "t", 0, 0, tagging, null);
     }
 
     private static TaggingStats stats(List<String> rules, long tracks) {

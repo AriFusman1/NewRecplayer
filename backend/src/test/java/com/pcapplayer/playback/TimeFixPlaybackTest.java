@@ -177,7 +177,7 @@ class TimeFixPlaybackTest {
         long startUs = TimeUnit.NANOSECONDS.toMicros(CAPTURE_NANOS);
         long endUs = startUs + frames.size() * 1000L;
         return test.catalog.records().create(new RecordService.CreateRequest(upload.id(), null, "record", "", category.id(),
-                List.of(), List.of(SERVICE_PORT), null, startUs, endUs, "test", null));
+                List.of(), List.of(SERVICE_PORT), null, startUs, endUs, "test", null, null));
     }
 
     private static Frame segment(int index, long seq, int flags, byte[] data) {

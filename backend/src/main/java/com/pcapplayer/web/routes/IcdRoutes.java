@@ -8,7 +8,9 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 
-/** ICDs, the category → ICD mapping and time-fix profiles. */
+import java.util.Map;
+
+/** ICDs and their settings, the category and record → ICD mapping, and time-fix profiles. */
 public final class IcdRoutes {
 
     record CategoryIcdBody(String icdId) {
@@ -24,6 +26,11 @@ public final class IcdRoutes {
         // the body is the ICD file itself
         router.post("/api/icds").handler(context -> http.blockingCreated(context, () -> icds.upload(rawBody(context))));
         router.delete("/api/icds/:id").handler(context -> http.blockingVoid(context, () -> icds.delete(id(context))));
+        router.get("/api/icds/:id/settings").handler(context -> http.blocking(context, () -> icds.settings(id(context))));
+        router.put("/api/icds/:id/settings").handler(context -> http.blocking(context, () ->
+                icds.saveSettings(id(context), Http.body(context, IcdService.SettingsRequest.class))));
+        router.post("/api/records/icd").handler(context -> http.blocking(context, () ->
+                Map.of("updated", icds.setRecordsIcd(Http.body(context, IcdService.RecordsIcdRequest.class)))));
 
         router.put("/api/categories/:id/icd").handler(context -> http.blocking(context, () ->
                 icds.setCategoryIcd(id(context), Http.body(context, CategoryIcdBody.class).icdId())));

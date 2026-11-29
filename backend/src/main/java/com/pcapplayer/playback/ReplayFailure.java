@@ -18,7 +18,7 @@ public class ReplayFailure extends ApiException {
     private static final Set<String> CONFLICT_CODES = Set.of("TARGET_BUSY", "LISTEN_FAILED", "DUPLICATE_TARGET", "ACTIVE_LIMIT");
     private static final Set<String> NOT_FOUND_CODES = Set.of("SESSION_NOT_FOUND", "RECORD_NOT_FOUND");
     /** Requests that can never be valid, whatever is running. */
-    private static final Set<String> BAD_REQUEST_CODES = Set.of("GROUP_TOO_SMALL");
+    private static final Set<String> BAD_REQUEST_CODES = Set.of("GROUP_TOO_SMALL", "INVALID_SPEED");
     /** The server cannot take the request right now, through no fault of the request. */
     private static final Set<String> UNAVAILABLE_CODES = Set.of("SHUTTING_DOWN", "START_FAILED");
 

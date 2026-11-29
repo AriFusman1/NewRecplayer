@@ -79,17 +79,18 @@ class TagJobServiceTest {
 
     private TagJobService service(int maxFiles, int workers) {
         return new TagJobService(test.repo, test.catalog, new ArchiveService(archive, maxFiles), ExtractionSettings.defaults(),
-                new TagJobService.Settings(maxFiles, workers, 1, 1e-6, work, TimeUnit.MINUTES.toMillis(10)), Clock.systemUTC());
+                new TagJobService.Settings(maxFiles, workers, 1, 1e-6, work, TimeUnit.MINUTES.toMillis(10), 0), Clock.systemUTC());
     }
 
     private static TagJobService.CreateRequest folderRequest(String ruleId, boolean evaluateOnly, String folder) {
         return new TagJobService.CreateRequest(null, List.of(ruleId), evaluateOnly, ESourceKind.ARCHIVE_FOLDER, null, null, folder,
-                false, null, null, "tester");
+                false, null, null, "tester", null, null, null);
     }
 
     private TagJobService.CreateRequest forCategory(TagJobService.CreateRequest request) {
         return new TagJobService.CreateRequest(category.id(), request.ruleIds(), request.evaluateOnly(), request.kind(), request.files(),
-                request.keys(), request.folder(), request.recursive(), request.fromUs(), request.toUs(), request.createdBy());
+                request.keys(), request.folder(), request.recursive(), request.fromUs(), request.toUs(), request.createdBy(),
+                request.purpose(), request.eventFromUs(), request.eventToUs());
     }
 
     private static TagJob await(TagJobService jobs, String id) throws InterruptedException {
@@ -220,7 +221,7 @@ class TagJobServiceTest {
         byte[] matching = tcpCapture(dir, tracks(11, AIR, 7));
         TagJobService.CreateRequest request = new TagJobService.CreateRequest(category.id(), List.of(ruleId), false, ESourceKind.LOCAL_FOLDER,
                 List.of(new JobInput("x.pcap.gz", "day1/x.pcap.gz", 100), new JobInput("y.pcap", "day1/y.pcap", 100)), null, "captures",
-                true, 0L, Long.MAX_VALUE, "tester");
+                true, 0L, Long.MAX_VALUE, "tester", null, null, null);
 
         TagJob created = jobs.create(request);
         assertEquals(ETagJobStatus.UPLOADING, created.status());
@@ -260,7 +261,7 @@ class TagJobServiceTest {
     void cancellingAWaitingJobEndsItAtOnce() {
         TagJobService jobs = service(500, 1);
         TagJobService.CreateRequest request = new TagJobService.CreateRequest(category.id(), List.of(ruleId), false, ESourceKind.LOCAL_FILES,
-                List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "tester");
+                List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "tester", null, null, null);
         TagJob created = jobs.create(request);
 
         TagJob cancelled = jobs.cancel(created.id());
@@ -273,13 +274,13 @@ class TagJobServiceTest {
     void unfinishedJobsFailAfterARestart() throws Exception {
         TagJobService before = service(500, 1);
         TagJobService.CreateRequest request = new TagJobService.CreateRequest(category.id(), List.of(ruleId), false, ESourceKind.LOCAL_FILES,
-                List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "tester");
+                List.of(new JobInput("x.pcap", null, 10)), null, null, false, null, null, "tester", null, null, null);
         String id = before.create(request).id();
         assertTrue(Files.exists(work.resolve("tagjobs").resolve(id)));
 
         TestCatalog restarted = new TestCatalog(dir, SampleIcdMessages.icd());
         TagJobService after = new TagJobService(restarted.repo, restarted.catalog, new ArchiveService(null, 500),
-                ExtractionSettings.defaults(), new TagJobService.Settings(500, 1, 1, 1e-6, work, 60_000), Clock.systemUTC());
+                ExtractionSettings.defaults(), new TagJobService.Settings(500, 1, 1, 1e-6, work, 60_000, 0), Clock.systemUTC());
         after.recoverInterrupted();
 
         TagJob job = after.get(id, null);
@@ -293,7 +294,7 @@ class TagJobServiceTest {
         TagJobService jobs = service(500, 1);
 
         TagJobService.CreateRequest noRules = new TagJobService.CreateRequest(category.id(), List.of(), false, ESourceKind.ARCHIVE_FOLDER,
-                null, null, "x", false, null, null, "tester");
+                null, null, "x", false, null, null, "tester", null, null, null);
         assertEquals("TAGRULE_NONE_SELECTED", assertThrows(ApiException.class, () -> jobs.create(noRules)).code());
         assertEquals(404, assertThrows(ApiException.class,
                 () -> jobs.create(forCategory(folderRequest("nope", false, "x")))).status());

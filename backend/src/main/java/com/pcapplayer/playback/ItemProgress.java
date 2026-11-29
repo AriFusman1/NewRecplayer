@@ -13,10 +13,17 @@ public class ItemProgress {
     private final AtomicLong missedMessages = new AtomicLong();
     private final long durationNanos;
     private final long totalMessages;
+    /** Recorded time played per real time: 1 = as recorded, 2 = twice as fast. */
+    private final double speed;
 
     public ItemProgress(long durationNanos, long totalMessages) {
+        this(durationNanos, totalMessages, 1);
+    }
+
+    public ItemProgress(long durationNanos, long totalMessages, double speed) {
         this.durationNanos = durationNanos;
         this.totalMessages = totalMessages;
+        this.speed = speed;
     }
 
     void start(long zero) {
@@ -45,13 +52,14 @@ public class ItemProgress {
         missedMessages.incrementAndGet();
     }
 
-    /** Nanoseconds from range start that playback has reached. */
+    /** Nanoseconds from range start (in recorded time) that playback has reached. */
     public long positionNanos() {
         long frozen = frozenPosition.get();
         if (frozen >= 0) return frozen;
         long zero = zeroNanos.get();
         if (zero == 0) return 0;
-        return Math.max(0, Math.min(durationNanos, System.nanoTime() - zero));
+        long elapsed = System.nanoTime() - zero;
+        return Math.max(0, Math.min(durationNanos, speed == 1 ? elapsed : (long) (elapsed * speed)));
     }
 
     public long sentMessages() {

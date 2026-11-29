@@ -37,6 +37,7 @@ public final class CatalogRoutes {
         router.get("/api/history").handler(context -> http.blocking(context, catalog::history));
         mountRecords(router, http, catalog.records(), cache);
         mountDecoding(router, http, catalog.decoding());
+        router.get("/api/records/track-counts").handler(context -> http.blocking(context, () -> catalog.tracks().counts()));
         mountTaxonomy(router, http, catalog.taxonomy());
         mountPlaylists(router, http, catalog.playlists());
     }
@@ -62,6 +63,8 @@ public final class CatalogRoutes {
     private static void mountDecoding(Router router, Http http, RecordDecodeService decoding) {
         router.get("/api/records/:id/decode").handler(context -> http.blocking(context, () -> decoding.decode(id(context),
                 intParam(context, "limit"), context.request().getParam("opcode"), context.request().getParam("icd"))));
+        router.post("/api/records/detect-icd").handler(context -> http.blocking(context, () ->
+                decoding.detect(Http.body(context, RecordDecodeService.DetectRequest.class))));
     }
 
     private static Integer intParam(RoutingContext context, String name) {

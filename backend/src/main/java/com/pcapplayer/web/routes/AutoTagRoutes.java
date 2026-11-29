@@ -2,6 +2,7 @@ package com.pcapplayer.web.routes;
 
 import com.pcapplayer.autotag.archive.ArchiveService;
 import com.pcapplayer.autotag.job.EFileStatus;
+import com.pcapplayer.autotag.job.EJobPurpose;
 import com.pcapplayer.autotag.job.TagJobService;
 import com.pcapplayer.autotag.rules.TagRule;
 import com.pcapplayer.common.Strings;
@@ -47,7 +48,8 @@ public final class AutoTagRoutes {
         router.post("/api/archive/preview").handler(context -> http.blocking(context, () ->
                 jobs.previewArchive(Http.body(context, TagJobService.CreateRequest.class))));
 
-        router.get("/api/tag-jobs").handler(context -> http.blocking(context, jobs::list));
+        // ?purpose=EVENT_SCAN lists the event scans; without it, the auto-tagging jobs
+        router.get("/api/tag-jobs").handler(context -> http.blocking(context, () -> jobs.list(purposeParam(context))));
         router.post("/api/tag-jobs").handler(context -> http.blockingCreated(context, () ->
                 jobs.create(Http.body(context, TagJobService.CreateRequest.class))));
         router.get("/api/tag-jobs/:id").handler(context -> http.blocking(context, () -> jobs.get(id(context), status(context))));
@@ -93,5 +95,16 @@ public final class AutoTagRoutes {
 
     private static String id(RoutingContext context) {
         return context.pathParam("id");
+    }
+
+    private static EJobPurpose purposeParam(RoutingContext context) {
+        String value = context.request().getParam("purpose");
+        if (value == null || value.isBlank()) return EJobPurpose.TAG;
+
+        try {
+            return EJobPurpose.valueOf(value.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw ApiException.badRequest("INVALID_PARAM", "purpose must be TAG or EVENT_SCAN");
+        }
     }
 }

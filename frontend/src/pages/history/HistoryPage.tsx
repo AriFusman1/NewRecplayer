@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { HistoryEntry } from '../../api/types';
 import { ModeBadge } from '../../components/common/Badges';
+import { SpeedBadge } from '../../components/playback/SpeedSelect';
 import { Icon } from '../../components/common/Icon';
 import { useI18n, type MessageKey } from '../../i18n';
 import { useFeedback } from '../../state/feedback';
@@ -100,7 +101,7 @@ export function HistoryPage() {
                 </tr>
               ) : shown.map((entry) => (
                 <tr key={entry.id}>
-                  <td><Ellipsis text={entry.recordName} strong /></td>
+                  <td><div className="row" style={{ gap: 6, minWidth: 0 }}><Ellipsis text={entry.recordName} strong /><SpeedBadge speed={entry.speed} /></div></td>
                   <td><div className="col" style={{ gap: 4, minWidth: 0 }}><Ellipsis text={entry.categoryName} /><ModeBadge mode={entry.mode} /></div></td>
                   <td className="mono"><Ellipsis text={entry.target} ltr /></td>
                   <td><Ellipsis text={entry.startedBy} /></td>

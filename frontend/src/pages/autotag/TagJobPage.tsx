@@ -12,10 +12,18 @@ import { JobStatusBadge } from './JobStatusBadge';
 const POLL_MS = 2000;
 
 const STATUS_LOOK: Record<FileStatus, string> = {
-  MATCHED_SAVED: 'ok', MATCHED_EXISTING_UPDATED: 'ok', MATCHED: 'ok', NOT_MATCHED: 'neutral', NOT_A_PCAP: 'neutral', FAILED: 'err',
+  MATCHED_SAVED: 'ok', MATCHED_EXISTING_UPDATED: 'ok', MATCHED: 'ok', NOT_MATCHED: 'neutral', OUT_OF_RANGE: 'neutral', NO_ICD: 'neutral',
+  NOT_A_PCAP: 'neutral', FAILED: 'err',
 };
+/** Shown only when some file has them. */
+const RARE_STATUSES: FileStatus[] = ['MATCHED', 'OUT_OF_RANGE', 'NO_ICD'];
 
-/** One tagging job: progress while it runs (polled), then per-file results. */
+/** In an event scan, "not matched" means "no relevant data". */
+function statusKey(status: FileStatus, job: TagJob) {
+  return job.purpose === 'EVENT_SCAN' && status === 'NOT_MATCHED' ? 'fs.NOT_RELEVANT' as const : `fs.${status}` as const;
+}
+
+/** One tagging job or event scan: progress while it runs (polled), then per-file results. */
 export function TagJobPage() {
   const { t } = useI18n();
   const { jobId = '' } = useParams();
@@ -59,13 +67,19 @@ export function TagJobPage() {
     return next;
   });
   const source = job.source;
+  const scan = job.purpose === 'EVENT_SCAN';
 
   return (
     <div>
       <div className="page-head">
         <div className="col" style={{ gap: 4 }}>
-          <Link to="/autotag" className="small muted">{t('job.back')}</Link>
-          <h1>{t('job.title')} · <bdi>{job.categoryName}</bdi></h1>
+          {scan
+            ? <Link to="/events" className="small muted">{t('ev.back')}</Link>
+            : <Link to="/autotag" className="small muted">{t('job.back')}</Link>}
+          <h1>{scan ? t('ev.scanTitle') : t('job.title')} · <bdi>{job.categoryName}</bdi></h1>
+          {scan && job.eventScan && (
+            <span className="small muted">{t('ev.scanRange')}: <span className="mono ltr">{formatUs(job.eventScan.fromUs)} – {formatUs(job.eventScan.toUs)}</span></span>
+          )}
           <span className="small muted">
             {t(`at.src.${source.kind}`)}{source.folder ? <> · <bdi className="mono">{source.folder}</bdi></> : null}
             {source.fromUs !== null || source.toUs !== null
@@ -94,30 +108,32 @@ export function TagJobPage() {
           <div className="progress" style={{ marginTop: 8 }}>
             <div style={{ width: `${(100 * job.filesDone) / Math.max(1, job.inputs.length)}%` }} />
           </div>
-          <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-            <span className="small muted">{t('job.rules')}:</span>
-            {job.rules.map((rule) => <span key={rule.id} className="chip tag"><bdi>{rule.name}</bdi></span>)}
-          </div>
+          {!scan && (
+            <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <span className="small muted">{t('job.rules')}:</span>
+              {job.rules.map((rule) => <span key={rule.id} className="chip tag"><bdi>{rule.name}</bdi></span>)}
+            </div>
+          )}
         </section>
 
         <section className="card">
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <button className={`chip selectable${filter === '' ? ' on' : ''}`} onClick={() => setFilter('')}>
               {t('job.all')} · {job.results.length}</button>
-            {FILE_STATUSES.filter((status) => counts.has(status) || status !== 'MATCHED').map((status) => (
+            {FILE_STATUSES.filter((status) => counts.has(status) || !RARE_STATUSES.includes(status)).map((status) => (
               <button key={status} className={`chip selectable${filter === status ? ' on' : ''}`} onClick={() => setFilter(status)}>
-                {t(`fs.${status}`)} · {counts.get(status) ?? 0}</button>
+                {t(statusKey(status, job))} · {counts.get(status) ?? 0}</button>
             ))}
           </div>
           <div className="table-wrap" style={{ marginTop: 10 }}>
             <table className="table">
               <thead>
-                <tr><th /><th>{t('job.file')}</th><th>{t('at.status')}</th><th>{t('job.matchedRules')}</th><th>{t('job.messages')}</th><th>{t('job.record')}</th></tr>
+                <tr><th /><th>{t('job.file')}</th><th>{t('at.status')}</th><th>{scan ? t('ev.icdColumn') : t('job.matchedRules')}</th><th>{t('job.messages')}</th><th>{t('job.record')}</th></tr>
               </thead>
               <tbody>
                 {results.map((result) => (
                   <Fragment key={result.index}>
-                    <ResultRow result={result} open={open.has(result.index)} onToggle={() => toggle(result.index)} />
+                    <ResultRow result={result} job={job} open={open.has(result.index)} onToggle={() => toggle(result.index)} />
                     {open.has(result.index) && <ResultDetails result={result} />}
                   </Fragment>
                 ))}
@@ -131,7 +147,7 @@ export function TagJobPage() {
   );
 }
 
-function ResultRow({ result, open, onToggle }: { result: FileResult; open: boolean; onToggle: () => void }) {
+function ResultRow({ result, job, open, onToggle }: { result: FileResult; job: TagJob; open: boolean; onToggle: () => void }) {
   const { t, dir } = useI18n();
   return (
     <tr>
@@ -144,8 +160,11 @@ function ResultRow({ result, open, onToggle }: { result: FileResult; open: boole
         <div title={result.path}><bdi>{result.name}</bdi>{result.gzipped && <span className="badge neutral" style={{ marginInlineStart: 6 }}>gz</span>}</div>
         {result.path !== result.name && <div className="small muted mono ltr ellipsis">{result.path}</div>}
       </td>
-      <td><span className={`badge ${STATUS_LOOK[result.status]}`}>{t(`fs.${result.status}`)}</span></td>
-      <td>{result.matchedRules.map((rule) => <span key={rule} className="chip tag"><bdi>{rule}</bdi></span>)}</td>
+      <td><span className={`badge ${STATUS_LOOK[result.status]}`}>{t(statusKey(result.status, job))}</span></td>
+      <td>
+        {result.matchedRules.map((rule) => <span key={rule} className="chip tag"><bdi>{rule}</bdi></span>)}
+        {job.purpose === 'EVENT_SCAN' && result.icdId && <span className="small mono ltr">{result.icdId}</span>}
+      </td>
       <td>{formatNumber(result.totalMessages)}</td>
       <td>
         {result.recordIds.map((id) => <Link key={id} className="btn ghost sm" to={`/?record=${id}`}>{t('job.openRecord')}</Link>)}

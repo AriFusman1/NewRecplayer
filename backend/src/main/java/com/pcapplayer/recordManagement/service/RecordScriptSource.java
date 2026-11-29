@@ -60,7 +60,7 @@ public class RecordScriptSource implements ScriptSource {
             ExtractionFilter filter = ExtractionFilter.ofMicros(info.mode(), record.ports(), ip, record.startUs(), record.endUs());
             ExtractionResult extraction = extractor.extract(file.sha256(), path, filter);
             Category category = repo.category(record.categoryId());
-            TimeFix timeFix = timeFixPlans.planFor(category, file.sha256(), filter, extraction.script());
+            TimeFix timeFix = timeFixPlans.planFor(category, record, file.sha256(), filter, extraction.script());
             return new Prepared(info, record.startUs(), extraction.script(), Histogram.of(extraction.script(), maxBins), timeFix);
         } catch (IOException e) {
             throw new ReplayFailure("PREPARE_FAILED", Map.of("reason", String.valueOf(e.getMessage())), "Cannot load pcap");

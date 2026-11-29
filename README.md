@@ -302,6 +302,11 @@ through to the backend on port 8080.
        then all of them start together. A client that disconnects before the start is waited for
        again. Stop, a failed record, or the connect timeout (`replay.group-connect-timeout-ms`) ends
        the whole group. The server refuses a group of fewer than 2 with a 400.
+   - **Speed**: Play, Play together and the playlist have a **Speed** choice: *Normal (as recorded)*, which is
+     always the default, or ×2, ×5, ×10, ×20. Faster keeps every message, in order, with the same relative
+     spacing (a message recorded at second 10 leaves at second 2 at ×5). Records played together share one
+     speed, so they stay together. Pauses between playlist items keep their length. Time fixing still writes
+     the real send time. Now Playing and History show the speed (×5) when it is not normal.
    - **Limit**: at most `replay.max-active-replays` (default 10) replays run at once, for all users
      together; a replay waiting for a connection counts, and a playlist counts as one. Now Playing
      shows "7/10 in use". When every slot is taken, **Play** (on the cards, in the Play dialog and in
@@ -320,7 +325,7 @@ through to the backend on port 8080.
    `100-500` for Messages, and the Result options. Filters live in the URL, so a filtered view can
    be shared.
 6. **Time fixing** (optional): rewrite the time fields inside messages to the moment they are sent.
-   - On **Categories & Tags**, upload an ICD in the **ICDs** card. The file is JSON, in the format
+   - On the **ICDs** page, upload an ICD. The file is JSON, in the format
      described in [docs/icd-json-format.md](docs/icd-json-format.md), or in the annotation style
      (`"format": "annotations"`) that mirrors legacy annotated Java classes
      ([reference](skills/icd-from-annotations/reference/annotations.md)); an invalid file is rejected with
@@ -339,6 +344,16 @@ through to the backend on port 8080.
    rule names become tags. **Evaluate only** tries rules without saving anything. The Player page can
    then filter by matched rule and by "message type ≥ N". Gzipped pcaps are accepted here and on the
    Upload page. Details: [docs/auto-tagging.md](docs/auto-tagging.md).
+8. **ICDs** (their own page): upload, download and delete ICDs, and set each ICD's **default play target**
+   (host and port that Play and Play together start with), its **keep-alive messages** and its **track ID field**
+   (the Player can then filter records by how many distinct tracks they have). A record can
+   have its **own ICD**, overriding its category's: set it in the record's Edit dialog, or with
+   **Select → Set ICD**, which can also detect each record's ICD by trying every ICD.
+9. **Events**: several recordings of the same moment (for example several sensors that saw one rocket).
+   Pick a time range; the records that overlap it and have messages other than keep-alives are ticked.
+   Optionally scan an archive S3 folder too: its relevant files are saved as records cut to that range.
+   Name and save the event. It shows on its records, the Player can filter by it, and **Play event**
+   plays its records together, each to its own target. Details: [docs/events.md](docs/events.md).
 
 ---
 
@@ -411,6 +426,8 @@ All keys:
 | auto-tag.workers | AUTO_TAG_WORKERS | 4 | files processed in parallel within one run |
 | auto-tag.max-concurrent-jobs | AUTO_TAG_MAX_CONCURRENT_JOBS | 1 | runs at once; others wait in a queue |
 | auto-tag.float-tolerance | AUTO_TAG_FLOAT_TOLERANCE | 0.000001 | float equality tolerance in rules |
+| events.max-records | EVENTS_MAX_RECORDS | 200 | an event search checks at most this many overlapping records |
+| events.archive-margin-minutes | EVENTS_ARCHIVE_MARGIN_MINUTES | 60 | an event's archive scan pre-selects objects last modified within the event range widened by this much |
 
 **Memory**: JVM options go in `JAVA_OPTS` (the image uses `-XX:MaxRAMPercentage=75`). A running
 replay holds its record's payload in memory, and up to `extraction.cache-max-bytes` of parsed
@@ -561,7 +578,9 @@ backend/                          Maven project; all versions pinned in pom.xml 
                            into the same model (ClassTranslator, BitGroup, JavaTypes)
       decode/              script → messages: ScriptDecoder, FlowFramer (per-flow message reassembly),
                            MessageDecoder (bytes → field values and positions), DecodedMessage, DecodeStats
-      analysis/            MessageAnalyzer (consumer of decoded messages), MessageCountAnalyzer, DecodeReport
+      analysis/            MessageAnalyzer (consumer of decoded messages), MessageCountAnalyzer, DecodeReport,
+                           RelevanceAnalyzer (keep-alive or not), IcdDetector (which ICD fits a recording),
+                           TrackCountAnalyzer (distinct track IDs)
       timefix/             time fixing: ETimeKind, TimeCodec (value ↔ instant), TimeAnchoring, FieldWriter,
                            TimeFixPlanner (decoded messages + profile → PatchPlan), MessagePatch, StepCopies
       profile/             TimeFixProfile: per category, the base field and fields to fix of each message;
@@ -579,11 +598,13 @@ backend/                          Maven project; all versions pinned in pom.xml 
     recordManagement/
       service/             business rules: RecordService (preview, create, edit, delete), TaxonomyService
                            (categories, tags), PlaylistService, RecordScriptSource (records → replay
-                           scripts), IcdService (ICDs, category → ICD), TimeFixService (profiles),
-                           RecordDecodeService (debug decode), TagRuleService (auto-tagging rules),
+                           scripts), IcdService (ICDs, category and record → ICD, ICD settings),
+                           TimeFixService (profiles), RecordDecodeService (debug decode, ICD detection),
+                           TagRuleService (auto-tagging rules), EventService (event search and saved events),
+                           TrackCountService (distinct tracks per record, cached),
                            CatalogService (entry point),
                            CatalogSupport (shared lock and helpers)
-      model/               the stored data: Record, Category, Tag, PcapFile, SavedPlaylist, RecordStats, TaggingStats
+      model/               the stored data: Record, Category, Tag, PcapFile, SavedPlaylist, RecordStats, TaggingStats, Event
       repository/          CatalogRepository: all metadata in memory, written through to storage;
                            TaggingIndex (records by matched rule and message count, for the list filters)
     uploadHandling/        UploadService: uploads in progress (hash and scan)
@@ -602,15 +623,18 @@ backend/                          Maven project; all versions pinned in pom.xml 
 frontend/src/
   api/                     client.ts (one function per endpoint), types.ts (mirrors the backend JSON), live.ts (WebSocket)
   state/                   React contexts: catalog, live sessions, playlist draft, upload in progress, feedback (popups, toasts, useAction)
-  pages/                   one folder per page: player/, upload/ (and its parts), catalog/, history/, playing/, timefix/, autotag/
+  pages/                   one folder per page: player/, upload/ (and its parts), catalog/, history/, playing/, timefix/, autotag/,
+                           events/, icds/
   components/
     common/                small reusable pieces: Modal, Icon, Badges, Stat, TimeField, Sortable (drag-to-reorder)
     layout/                app frame: Header, BottomNav, FeedbackView (toasts, popups), NicknameDialog
     graphs/                BarGraph (live progress, seek), RangeGraph (choose a time range), graph math
-    records/               RecordCard, EditRecordDialog, RecordPicker, BulkTagDialog, CategorySelect and TagInput (pick or create in place)
+    records/               RecordCard, EditRecordDialog, RecordPicker, BulkTagDialog, BulkIcdDialog, CategorySelect and TagInput (pick or create in place)
     playback/              NowPlaying, LiveView, PlayDialog, TargetFields
     playlist/              PlaylistDrawer
-    icd/                   IcdsCard (upload, list, download, delete ICDs), IcdTreeView (a message's field tree, shared)
+    icd/                   IcdsCard (upload, list, download, delete ICDs), IcdSettingsForm (default target, keep-alives),
+                           IcdTreeView (a message's field tree, shared)
+    events/                EventBuilder (time range, search, archive scan, save)
     timefix/               MessageTimeFixCard (one message's field tree with base / fix / kind)
     autotag/               RuleEditorDialog, RulesPicker, SourcePicker (the four sources), ArchiveBrowser, MessageCounts
   util/                    plain functions: time (date-fns), targets, record filters, browser storage,
@@ -830,12 +854,14 @@ Rule semantics (operators, float tolerance, `[*]` = any element, each predicate 
 ```
 pcaps/{fileId}.pcap|pcapng   capture, stored once per SHA-256
 pcaps/{fileId}.json          name, size, format, uploader, scan summary (with timeline)
-records/{recordId}.json      name, description, category, tags, ports, IP filter, range, stats
+records/{recordId}.json      name, description, category, tags, ports, IP filter, range, stats, own ICD
 categories/{id}.json         name, connection mode and ICD id
 icds/{icdId}.json            an uploaded ICD, exactly as uploaded
+icdsettings/{icdId}.json     an ICD's default play target and keep-alive message types
+events/{id}.json             an event: name, time range, records
 timefix/{categoryId}.json    the category's time-fix profile
 tagrules/{categoryId}.json   the category's auto-tagging rules (and the ICD they were saved for)
-tagjobs/{jobId}.json         an auto-tagging run: source, rule snapshot, status, progress, per-file results
+tagjobs/{jobId}.json         an auto-tagging run or an event's archive scan: source, rule snapshot, status, progress, per-file results
 playlists/{id}.json          saved playlist: name and items (record, target, pause)
 tags.json                    all tags
 history.json                 the last runs, newest first
@@ -854,7 +880,7 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 
 | Endpoint | |
 |---|---|
-| `GET /api/catalog` | categories, tags, records, files, saved playlists |
+| `GET /api/catalog` | categories, tags, records, files, saved playlists, events |
 | `POST /api/uploads?fileName=&uploadedBy=` | raw file body (streamed to disk; gzipped pcaps are decompressed) → upload id + summary |
 | `DELETE /api/uploads/{id}` | discard an unsaved upload |
 | `GET /api/files/{id}/summary` | a stored file's summary |
@@ -868,17 +894,21 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `POST /api/icds` (body: the ICD JSON file, `content-type: application/json`), `DELETE /api/icds/{id}` | upload or replace an ICD (`422 ICD_INVALID` lists every problem with its JSON path); delete one no category uses |
 | `PUT /api/categories/{id}/icd` | `{icdId}` (null to clear): the ICD the category's messages follow |
 | `GET` / `PUT /api/categories/{id}/timefix` | the category's time-fix profile with its ICD tree and warnings / save `{messages: [{opcode, base: {path, kind}, fields: [...]}]}` |
-| `GET /api/records/{id}/decode?limit=&opcode=&icd=` | debug: the record decoded with its category's ICD (or `icd`): counts per opcode, decode problems, the first `limit` messages (default 100) with fields and byte locations |
+| `GET /api/records/{id}/decode?limit=&opcode=&icd=` | debug: the record decoded with its ICD (its own, else its category's; or `icd`): counts per opcode, decode problems, the first `limit` messages (default 100) with fields and byte locations |
 | `GET /api/records/search?categoryId=&rule=&opcode=&minCount=` | ids of records with that matched rule and/or at least `minCount` messages of `opcode` (auto-tagging statistics) |
 | `GET` / `POST /api/categories/{id}/tag-rules`, `PUT` / `DELETE /api/categories/{id}/tag-rules/{ruleId}` | auto-tagging rules: list (with the ICD tree and warnings), create, edit, delete; `422` lists every problem |
 | `GET /api/auto-tag/capabilities` | `{archiveConfigured, maxFilesPerRun}` |
 | `GET /api/archive/browse?prefix=`, `POST /api/archive/preview` | browse the archive S3 / count the files (and bytes) a selection holds |
-| `GET` / `POST /api/tag-jobs`, `GET /api/tag-jobs/{id}?status=` | auto-tagging runs: list, create (`422 TAGJOB_TOO_MANY_FILES` above the limit), one run with its per-file results |
+| `GET` / `POST /api/tag-jobs`, `GET /api/tag-jobs/{id}?status=` | auto-tagging runs: list (`?purpose=EVENT_SCAN` for event scans), create (`422 TAGJOB_TOO_MANY_FILES` above the limit; `purpose: "EVENT_SCAN"` with `eventFromUs`/`eventToUs` for an event's archive scan), one run with its per-file results |
 | `POST /api/tag-jobs/{id}/files/{index}` (raw body), `POST /api/tag-jobs/{id}/start`, `POST /api/tag-jobs/{id}/cancel` | upload a local file of an `UPLOADING` run, queue it once uploaded, cancel |
+| `POST /api/events/search`, `POST /api/events`, `PUT` / `DELETE /api/events/{id}` | events: records overlapping a range with their relevance, save, edit, delete (see [docs/events.md](docs/events.md)) |
+| `GET` / `PUT /api/icds/{id}/settings` | an ICD's `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
+| `GET /api/records/track-counts` | record id → distinct tracks (values of the ICD's track ID field), cached per record |
+| `POST /api/records/icd`, `POST /api/records/detect-icd` | give records an ICD (`{recordIds, icdId}`, null = the category's) / find each record's ICD (`{recordIds, apply}`) |
 | `POST` / `PUT` / `DELETE /api/playlists[/{id}]` | saved playlists |
 | `GET /api/history` | recent runs |
-| `GET` / `POST /api/sessions` | running replays / start one (a single replay or a playlist; optional `playlistName` is recorded in History) |
-| `POST /api/sessions/group` | play 2 or more records together (one replay each, common start, all or nothing; waits for TCP clients); fewer than 2 → 400 `GROUP_TOO_SMALL` |
+| `GET` / `POST /api/sessions` | running replays / start one (a single replay or a playlist; optional `playlistName` is recorded in History; optional `speed`, default 1 = as recorded, 0.1 to 100, else `400 INVALID_SPEED`) |
+| `POST /api/sessions/group` | play 2 or more records together (one replay each, common start, all or nothing; waits for TCP clients; optional `speed` for all of them); fewer than 2 → 400 `GROUP_TOO_SMALL` |
 | `POST /api/sessions/{id}/stop` | stop |
 | `POST /api/sessions/{id}/seek` | jump the current item to `positionUs` |
 | `PUT /api/sessions/{id}/upcoming` | replace a running playlist's upcoming items |

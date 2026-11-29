@@ -9,7 +9,9 @@ import { I18nProvider } from './i18n';
 import { AutoTagPage } from './pages/autotag/AutoTagPage';
 import { TagJobPage } from './pages/autotag/TagJobPage';
 import { CatalogPage } from './pages/catalog/CatalogPage';
+import { EventsPage } from './pages/events/EventsPage';
 import { HistoryPage } from './pages/history/HistoryPage';
+import { IcdsPage } from './pages/icds/IcdsPage';
 import { PlayerPage } from './pages/player/PlayerPage';
 import { PlayingPage } from './pages/playing/PlayingPage';
 import { TimeFixPage } from './pages/timefix/TimeFixPage';
@@ -61,6 +63,9 @@ function Shell() {
           <Route path="/catalog/categories/:categoryId/timefix" element={<TimeFixPage />} />
           <Route path="/autotag" element={<AutoTagPage />} />
           <Route path="/autotag/jobs/:jobId" element={<TagJobPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/scans/:jobId" element={<TagJobPage />} />
+          <Route path="/icds" element={<IcdsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

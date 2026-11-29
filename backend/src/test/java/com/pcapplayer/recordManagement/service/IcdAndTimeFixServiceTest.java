@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.pcapplayer.common.Json;
 import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.icd.loading.IcdProblem;
+import com.pcapplayer.icd.model.IcdSettings;
 import com.pcapplayer.icd.profile.MessageTimeFix;
 import com.pcapplayer.icd.profile.TimeFieldRef;
 import com.pcapplayer.icd.profile.TimeFixProfile;
@@ -48,7 +49,8 @@ class IcdAndTimeFixServiceTest {
     @Test
     void uploadListReplaceAndDelete() throws IOException {
         IcdService.IcdSummary uploaded = icds.upload(json("uploaded-v1", "Uploaded"));
-        assertEquals(new IcdService.IcdSummary("uploaded-v1", "Uploaded", IcdService.ESource.JSON, 2, List.of()), uploaded);
+        assertEquals(new IcdService.IcdSummary("uploaded-v1", "Uploaded", IcdService.ESource.JSON, 2, List.of(), 0,
+                IcdSettings.empty("uploaded-v1")), uploaded);
         assertEquals(List.of("sample-v1", "uploaded-v1"), icds.list().stream().map(IcdService.IcdSummary::id).toList());
         assertEquals(IcdService.ESource.JAVA, icds.list().get(0).source());
 

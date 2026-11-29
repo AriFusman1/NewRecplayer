@@ -1,0 +1,77 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../../api/client';
+import type { PcapEvent } from '../../api/types';
+import { EventBuilder } from '../../components/events/EventBuilder';
+import { Icon } from '../../components/common/Icon';
+import { Confirm } from '../../components/common/Modal';
+import { useI18n } from '../../i18n';
+import { useCatalog } from '../../state/catalog';
+import { useAction } from '../../state/feedback';
+import { formatMs, formatUs } from '../../util/time';
+
+/**
+ * Events: records of several sources from the same time (for example several sensors that saw one rocket).
+ * Build one from a time range, find it later in the Player's event filter, and play its records together.
+ */
+export function EventsPage() {
+  const { t } = useI18n();
+  const { catalog, recordById } = useCatalog();
+  const { run } = useAction();
+  const [archiveConfigured, setArchiveConfigured] = useState(false);
+  const [deleting, setDeleting] = useState<PcapEvent | null>(null);
+  const events = [...catalog.events].sort((a, b) => b.fromUs - a.fromUs);
+
+  useEffect(() => {
+    void run(async () => setArchiveConfigured((await api.autoTagCapabilities()).archiveConfigured));
+  }, [run]);
+
+  const remove = async () => {
+    if (!deleting) return;
+    await run(() => api.deleteEvent(deleting.id), t('ev.deleted', { name: deleting.name }));
+    setDeleting(null);
+  };
+
+  return (
+    <div>
+      <div className="page-head">
+        <div className="col" style={{ gap: 4 }}>
+          <h1>{t('nav.events')}</h1>
+          <span className="small muted">{t('ev.pageHelp')}</span>
+        </div>
+      </div>
+      <div className="stack-lg">
+        <EventBuilder archiveConfigured={archiveConfigured} onSaved={() => undefined} />
+        <section className="card">
+          <div className="card-title"><h2>{t('ev.list')}</h2><span className="badge neutral">{events.length}</span></div>
+          <div className="list">
+            {events.length === 0 && <p className="muted" style={{ padding: 12 }}>{t('ev.empty')}</p>}
+            {events.map((event) => {
+              const present = event.recordIds.filter((id) => recordById.has(id)).length;
+              return (
+                <div key={event.id} className="list-row editable-row">
+                  <div className="list-row-name col" style={{ gap: 2 }}>
+                    <span className="strong ellipsis"><Icon name="bolt" size={13} /> <bdi>{event.name}</bdi></span>
+                    <span className="small muted mono ltr">{formatUs(event.fromUs)} – {formatUs(event.toUs)}</span>
+                    <span className="small muted">
+                      {t('ev.recordCount', { n: present })} · {t('job.by', { name: event.createdBy || '—', time: formatMs(event.createdAtMs) })}
+                    </span>
+                    {event.description && <span className="small">{event.description}</span>}
+                  </div>
+                  <div className="list-row-actions">
+                    <Link className="btn sm" to={`/?event=${event.id}`}><Icon name="play" size={12} />{t('ev.open')}</Link>
+                    <button className="btn ghost icon sm" title={t('common.delete')} onClick={() => setDeleting(event)}><Icon name="trash" /></button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+      {deleting && (
+        <Confirm title={t('ev.deleteTitle')} body={t('ev.deleteBody', { name: deleting.name })} danger
+          confirmLabel={t('common.delete')} cancelLabel={t('common.cancel')} onConfirm={() => void remove()} onCancel={() => setDeleting(null)} />
+      )}
+    </div>
+  );
+}
