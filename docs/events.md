@@ -27,9 +27,11 @@ Open **Events** in the bottom bar.
    Relevant records are ticked. Open a row to see the count of every message type.
 3. **Also search the archive S3** (when `archive-s3` is configured). Choose a folder (its subfolders are
    included) and a category for the new records (it sets the connection mode), then **Scan the archive**:
-   - The folder's objects whose S3 *LastModified* is within the event's range widened by
-     `events.archive-margin-minutes` (60 by default) are downloaded. A capture file is written when its
-     capture ends, so its LastModified is a little after the event.
+   - The folder's objects whose time is within the event's range widened by
+     `events.archive-margin-minutes` (60 by default) are downloaded. The time is the one in the file name
+     when *Time in file names* has a pattern (see [auto-tagging](auto-tagging.md#time-in-file-names)),
+     else S3 *LastModified*: a capture file is written when its capture ends, so its LastModified is a
+     little after the event.
    - Each file's capture times then decide: a file that does not overlap the event is *Outside the
      event's time*.
    - The overlap is decoded with the category's ICD, or, without one, with the ICD that fits best.

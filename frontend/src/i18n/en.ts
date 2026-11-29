@@ -799,6 +799,10 @@ export const en = {
   'err.NO_TRACK_FIELD': 'The ICD of "{name}" has no track ID field. Set it on the ICDs page.',
   'err.INVALID_BINS': 'Invalid number of bins.',
   'err.INVALID_WINDOW': 'The window must be longer than 0 minutes.',
+  'fnt.label': 'Time in file names',
+  'fnt.help': 'How capture times are written in the file names, e.g. yyyy-MM-dd_HH-mm-ss (yyyy year, MM month, dd day, HH hour, mm minute, ss second; {zone} time). Files are then selected by that time; files without it, or with this field empty, by when they were written (LastModified).',
+  'fnt.named': '{n} of {total} files are timed by their name',
+  'err.INVALID_FILE_NAME_PATTERN': 'Cannot read times with the pattern "{pattern}": {reason}.',
 } as const;
 
 export type MessageKey = keyof typeof en;

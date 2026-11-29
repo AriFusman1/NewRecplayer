@@ -33,7 +33,7 @@ Open **Auto tagging** in the bottom bar.
    | Local files | Choose several files on your computer. |
    | Local folder | Choose a folder, tick *Include subfolders* if needed, and give an optional *Last modified* span. The browser filters by each file's last-modified time and uploads **only** the files inside the span. |
    | S3 files | Browse the archive S3 and tick files. |
-   | S3 folder | Open a folder in the archive browser, tick *Include subfolders* if needed, and give an optional span. The server lists the folder and keeps the objects whose S3 **LastModified** is inside the span. |
+   | S3 folder | Open a folder in the archive browser, tick *Include subfolders* if needed, and give an optional span. The server lists the folder and keeps the objects whose time is inside the span: the time in the file name when *Time in file names* has a pattern (see below) and the name holds it, else S3 **LastModified**. |
 
    - The span is typed in Israel time and converted to UTC before comparing. Both ends are included.
      A start date alone means 00:00:00 and an end date alone means 23:59:59.
@@ -170,3 +170,19 @@ Every key has an environment variable: `ARCHIVE_S3_BUCKET`, `ARCHIVE_S3_SECRET_K
   that is never finished is failed after `upload.expire-minutes`.
 - **Cancel** stops after the files in flight: they are abandoned, files not started are skipped,
   and the results so far are kept.
+
+## Time in file names
+
+S3 *LastModified* is when a file was written to the archive, which can be long after the capture (a file
+copied in later, a capture that ran for hours). When the archive's file names hold the capture time, set
+`archive-s3.file-name-time-pattern` (for example `yyyy-MM-dd_HH-mm-ss` for `radar_2026-11-03_14-05-00.pcap`):
+
+- pattern letters `yyyy` year, `MM` month, `dd` day, `HH` hour, `mm` minute, `ss` second, `SSS` milliseconds;
+  anything else is literal, and `'T'` quotes letters. The year and day are required;
+- the time may be anywhere in the name; a match that is no real date (month 13) is skipped;
+- times are in `archive-s3.file-name-time-zone` (Israel time by default, daylight saving included);
+- a file whose name holds no such time is timed by LastModified.
+
+The S3 folder source and event scans show the pattern in *Time in file names*: change it for one run, or empty it
+to use LastModified. The preview says how many files are timed by their name. A pattern that cannot work is
+refused (`422 INVALID_FILE_NAME_PATTERN`); a bad configured one stops the server at startup.

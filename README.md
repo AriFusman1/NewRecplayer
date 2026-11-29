@@ -426,6 +426,8 @@ All keys:
 | archive-s3.access-key / secret-key | ARCHIVE_S3_ACCESS_KEY / ARCHIVE_S3_SECRET_KEY | *(empty = AWS default chain)* | never sent to the browser |
 | archive-s3.path-style | ARCHIVE_S3_PATH_STYLE | false | `true` for MinIO and most S3-compatible servers |
 | archive-s3.root-prefix | ARCHIVE_S3_ROOT_PREFIX | *(empty)* | the archive browser cannot go above it |
+| archive-s3.file-name-time-pattern | ARCHIVE_S3_FILE_NAME_TIME_PATTERN | *(empty = LastModified)* | how capture times are written in file names (`yyyy-MM-dd_HH-mm-ss`); archive folders are then filtered by that time. A run can give its own |
+| archive-s3.file-name-time-zone | ARCHIVE_S3_FILE_NAME_TIME_ZONE | Asia/Jerusalem | the time zone of times in file names |
 | auto-tag.max-files-per-run | AUTO_TAG_MAX_FILES_PER_RUN | 500 | a bigger selection is refused before the run starts |
 | auto-tag.workers | AUTO_TAG_WORKERS | 4 | files processed in parallel within one run |
 | auto-tag.max-concurrent-jobs | AUTO_TAG_MAX_CONCURRENT_JOBS | 1 | runs at once; others wait in a queue |
@@ -636,7 +638,7 @@ backend/                          Maven project; all versions pinned in pom.xml 
                            PredicateEvaluator (operator semantics), PathPattern ([*] = any element),
                            CompiledRules, RuleMatchAnalyzer (a MessageAnalyzer: one counter per condition)
       archive/             ArchiveStore (read-only interface), S3ArchiveStore, ArchiveService, ArchivePaths,
-                           TimeSpan, ArchiveSelection (LastModified filter)
+                           TimeSpan, ArchiveSelection (time filter), FileNameTime (capture time in a file name)
       job/                 TagJobService (create, uploads, queue, cancel, restart), TagJobRunner (worker pool),
                            FileTagger (one file: open → decode → evaluate → save), ServicePorts, TagJob, FileResult
     recordManagement/

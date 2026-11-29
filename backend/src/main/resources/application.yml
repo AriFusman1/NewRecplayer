@@ -88,6 +88,11 @@ archive-s3:
   path-style: false
   # the archive browser starts here and cannot go above it, e.g. "recordings/"
   root-prefix: ""
+  # how capture times are written in file names, e.g. "yyyy-MM-dd_HH-mm-ss" for radar_2026-11-03_14-05-00.pcap;
+  # empty = files are timed by S3 LastModified. A run can give its own pattern.
+  file-name-time-pattern: ""
+  # the time zone of those times
+  file-name-time-zone: "Asia/Jerusalem"
 
 events:
   # an event search checks at most this many records that overlap its time range

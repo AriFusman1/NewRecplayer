@@ -103,7 +103,7 @@ public final class Main {
         if (clusterSessions != null) clusterSessions.start();
 
         ArchiveService archive = new ArchiveService(config.archiveS3().configured() ? new S3ArchiveStore(config.archiveS3()) : null,
-                config.autoTag().maxFilesPerRun());
+                config.autoTag().maxFilesPerRun(), config.archiveS3().fileNameTimePattern(), config.archiveS3().fileNameTimeZone());
         TagJobService tagJobs = new TagJobService(repo, catalog, archive, extractionSettings,
                 new TagJobService.Settings(config.autoTag().maxFilesPerRun(), Math.max(1, config.autoTag().workers()),
                         Math.max(1, config.autoTag().maxConcurrentJobs()), config.autoTag().floatTolerance(), work,

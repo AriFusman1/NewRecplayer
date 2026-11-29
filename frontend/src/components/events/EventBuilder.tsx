@@ -9,6 +9,7 @@ import { useNickname } from '../../state/nickname';
 import { toggleIn } from '../../util/list';
 import { formatNumber, formatUs, parseBoundUs, readDateTime } from '../../util/time';
 import { ArchiveBrowser } from '../autotag/ArchiveBrowser';
+import { FileNameTimeField } from '../autotag/FileNameTimeField';
 import { MessageCounts } from '../autotag/MessageCounts';
 import { DateTimeField } from '../common/DateTimeField';
 import { Icon } from '../common/Icon';
@@ -33,7 +34,14 @@ export interface EventPreset {
   recordIds: string[];
 }
 
-export function EventBuilder({ archiveConfigured, onSaved, preset }: { archiveConfigured: boolean; onSaved: () => void; preset?: EventPreset | null }) {
+export function EventBuilder({ archiveConfigured, onSaved, preset, defaultPattern = null, zone = 'Asia/Jerusalem' }: {
+  archiveConfigured: boolean;
+  onSaved: () => void;
+  preset?: EventPreset | null;
+  /** The archive's configured file-name time pattern. */
+  defaultPattern?: string | null;
+  zone?: string;
+}) {
   const { t, dir } = useI18n();
   const { catalog } = useCatalog();
   const { nickname } = useNickname();
@@ -52,6 +60,8 @@ export function EventBuilder({ archiveConfigured, onSaved, preset }: { archiveCo
   const [archiveCategory, setArchiveCategory] = useState('');
   const [scan, setScan] = useState<TagJob | null>(null);
   const [scanParts, setScanParts] = useState(false);
+  const [pattern, setPattern] = useState(defaultPattern ?? '');
+  useEffect(() => setPattern(defaultPattern ?? ''), [defaultPattern]);
   const runRef = useRef(run);
   runRef.current = run;
 
@@ -92,6 +102,7 @@ export function EventBuilder({ archiveConfigured, onSaved, preset }: { archiveCo
     void run(async () => setScan(await api.createTagJob({
       categoryId: archiveCategory, ruleIds: [], evaluateOnly: false, kind: 'ARCHIVE_FOLDER', folder: prefix, recursive: true,
       createdBy: nickname, purpose: 'EVENT_SCAN', eventFromUs: fromUs!, eventToUs: toUs!, relevantPartsOnly: scanParts,
+      fileNameTimePattern: pattern.trim(),
     })));
   };
 
@@ -155,6 +166,7 @@ export function EventBuilder({ archiveConfigured, onSaved, preset }: { archiveCo
               <span className="hint small muted">{t('ev.archiveHelp')}</span>
               <ArchiveBrowser prefix={prefix} onPrefix={setPrefix} />
               <p className="small muted" style={{ margin: 0 }}>{t('ev.archiveFolder', { folder: prefix || '/' })}</p>
+              <FileNameTimeField value={pattern} onChange={setPattern} zone={zone} />
               <CategorySelect value={archiveCategory} onChange={setArchiveCategory} />
               <span className="hint small muted">{t('ev.archiveCategoryHelp')}</span>
               <label className="check-row" title={t('at.relevantPartsOnlyHelp')}>

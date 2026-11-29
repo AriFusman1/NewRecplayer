@@ -9,6 +9,7 @@ import { parseBoundUs, readDateTime } from '../../util/time';
 import { DateTimeField } from '../common/DateTimeField';
 import { Icon } from '../common/Icon';
 import { ArchiveBrowser } from './ArchiveBrowser';
+import { FileNameTimeField } from './FileNameTimeField';
 
 /** What the user chose; `count`/`totalBytes` are null while an archive folder is being counted. */
 export interface Selection {
@@ -24,6 +25,8 @@ export interface Selection {
   toUs: number | null;
   count: number | null;
   totalBytes: number | null;
+  /** ARCHIVE_FOLDER: how times are read from file names ('' = LastModified). */
+  fileNameTimePattern: string;
 }
 
 const KINDS: { kind: SourceKind; label: MessageKey; icon: string }[] = [
@@ -34,7 +37,13 @@ const KINDS: { kind: SourceKind; label: MessageKey; icon: string }[] = [
 ];
 
 /** The four ways to choose a run's files. Local folders are filtered here, in the browser. */
-export function SourcePicker({ archiveConfigured, onChange }: { archiveConfigured: boolean; onChange: (selection: Selection | null) => void }) {
+export function SourcePicker({ archiveConfigured, onChange, defaultPattern = null, zone = 'Asia/Jerusalem' }: {
+  archiveConfigured: boolean;
+  onChange: (selection: Selection | null) => void;
+  /** The archive's configured file-name time pattern. */
+  defaultPattern?: string | null;
+  zone?: string;
+}) {
   const { t } = useI18n();
   const { run } = useAction();
   const [kind, setKind] = useState<SourceKind>('LOCAL_FILES');
@@ -46,6 +55,8 @@ export function SourcePicker({ archiveConfigured, onChange }: { archiveConfigure
   const [prefix, setPrefix] = useState('');
   const [chosen, setChosen] = useState<Map<string, ArchiveObject>>(new Map());
   const [preview, setPreview] = useState<ArchivePreview | null>(null);
+  const [pattern, setPattern] = useState(defaultPattern ?? '');
+  useEffect(() => setPattern(defaultPattern ?? ''), [defaultPattern]);
 
   // the span is typed in Israel time and becomes UTC epoch µs here; NaN = typed but invalid
   const fromUs = from ? parseBoundUs(from, false) ?? NaN : null;
@@ -59,12 +70,13 @@ export function SourcePicker({ archiveConfigured, onChange }: { archiveConfigure
   [kind, files, folderFiles, recursive, span.fromUs, span.toUs]);
 
   // an archive folder is counted on the server, a moment after the last change
-  const [previewKey] = useDebounce(`${kind}|${prefix}|${recursive}|${span.fromUs}|${span.toUs}`, 400);
+  const [previewKey] = useDebounce(`${kind}|${prefix}|${recursive}|${span.fromUs}|${span.toUs}|${pattern}`, 400);
   useEffect(() => {
     setPreview(null);
     if (kind !== 'ARCHIVE_FOLDER' || spanInvalid) return;
     void run(async () => setPreview(await api.archivePreview({
       categoryId: '', ruleIds: [], evaluateOnly: true, kind, folder: prefix, recursive, fromUs: span.fromUs, toUs: span.toUs, createdBy: '',
+      fileNameTimePattern: pattern.trim(),
     })));
     // `run` changes with the language; that must not count again
   }, [previewKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -74,7 +86,8 @@ export function SourcePicker({ archiveConfigured, onChange }: { archiveConfigure
       onChange(null);
       return;
     }
-    const base = { kind, local: [] as LocalFile[], keys: [] as string[], folder: null as string | null, recursive, ...span };
+    const base = { kind, local: [] as LocalFile[], keys: [] as string[], folder: null as string | null, recursive, ...span,
+      fileNameTimePattern: pattern.trim() };
 
     switch (kind) {
       case 'LOCAL_FILES':
@@ -93,7 +106,7 @@ export function SourcePicker({ archiveConfigured, onChange }: { archiveConfigure
         onChange({ ...base, folder: prefix, count: preview?.count ?? null, totalBytes: preview?.totalBytes ?? null });
         break;
     }
-  }, [kind, local, folderFiles, chosen, prefix, recursive, preview, span.fromUs, span.toUs, spanInvalid, usesSpan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [kind, local, folderFiles, chosen, prefix, recursive, preview, span.fromUs, span.toUs, spanInvalid, usesSpan, pattern]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleChosen = (object: ArchiveObject) => setChosen((current) => {
     const next = new Map(current);
@@ -154,6 +167,10 @@ export function SourcePicker({ archiveConfigured, onChange }: { archiveConfigure
         </div>
       )}
       {usesSpan && spanInvalid && <p className="filter-error">{t('player.rangeReversed')}</p>}
+      {kind === 'ARCHIVE_FOLDER' && <FileNameTimeField value={pattern} onChange={setPattern} zone={zone} />}
+      {kind === 'ARCHIVE_FOLDER' && preview && pattern.trim() !== '' && (
+        <p className="small muted" style={{ margin: 0 }}>{t('fnt.named', { n: preview.namedCount, total: preview.count })}</p>
+      )}
     </div>
   );
 }

@@ -76,6 +76,7 @@ export function AutoTagPage() {
       files: local ? selection.local.map(({ file, path }) => ({ name: file.name, path, size: file.size })) : undefined,
       keys: selection.kind === 'ARCHIVE_FILES' ? selection.keys : undefined,
       folder: selection.folder, recursive: selection.recursive, fromUs: selection.fromUs, toUs: selection.toUs,
+      fileNameTimePattern: selection.kind === 'ARCHIVE_FOLDER' ? selection.fileNameTimePattern : undefined,
     });
     if (local) {
       // one or two at a time; a file that fails to upload is reported by the job as FAILED
@@ -126,7 +127,8 @@ export function AutoTagPage() {
 
         <Step n={2} title={t('at.source')} done={fileCount > 0 && !overLimit} help={t('at.sourceHelp')}>
           <div>
-            <SourcePicker archiveConfigured={capabilities?.archiveConfigured ?? false} onChange={setSelection} />
+            <SourcePicker archiveConfigured={capabilities?.archiveConfigured ?? false} onChange={setSelection}
+              defaultPattern={capabilities?.fileNameTimePattern ?? null} zone={capabilities?.fileNameTimeZone} />
           </div>
           <div className="row" style={{ gap: 12, marginTop: 10, flexWrap: 'wrap' }}>
             {selection && selection.count !== null && (

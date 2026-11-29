@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
-import type { EventSuggestion, PcapEvent } from '../../api/types';
+import type { AutoTagCapabilities, EventSuggestion, PcapEvent } from '../../api/types';
 import { EditEventDialog } from '../../components/events/EditEventDialog';
 import { EventBuilder, type EventPreset } from '../../components/events/EventBuilder';
 import { EventSuggestions } from '../../components/events/EventSuggestions';
@@ -20,7 +20,7 @@ export function EventsPage() {
   const { t } = useI18n();
   const { catalog, recordById } = useCatalog();
   const { run } = useAction();
-  const [archiveConfigured, setArchiveConfigured] = useState(false);
+  const [capabilities, setCapabilities] = useState<AutoTagCapabilities | null>(null);
   const [deleting, setDeleting] = useState<PcapEvent | null>(null);
   const [editing, setEditing] = useState<PcapEvent | null>(null);
   const [preset, setPreset] = useState<EventPreset | null>(null);
@@ -28,7 +28,7 @@ export function EventsPage() {
   const events = [...catalog.events].sort((a, b) => b.fromUs - a.fromUs);
 
   useEffect(() => {
-    void run(async () => setArchiveConfigured((await api.autoTagCapabilities()).archiveConfigured));
+    void run(async () => setCapabilities(await api.autoTagCapabilities()));
   }, [run]);
 
   const useSuggestion = (suggestion: EventSuggestion) => {
@@ -52,7 +52,8 @@ export function EventsPage() {
       </div>
       <div className="stack-lg">
         <div ref={builderRef}>
-          <EventBuilder archiveConfigured={archiveConfigured} onSaved={() => undefined} preset={preset} />
+          <EventBuilder archiveConfigured={capabilities?.archiveConfigured ?? false} onSaved={() => undefined} preset={preset}
+            defaultPattern={capabilities?.fileNameTimePattern ?? null} zone={capabilities?.fileNameTimeZone} />
         </div>
         <EventSuggestions onUse={useSuggestion} />
         <section className="card">

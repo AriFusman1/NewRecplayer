@@ -801,4 +801,8 @@ export const he: Record<MessageKey, string> = {
   'err.NO_TRACK_FIELD': 'ל-ICD של "{name}" אין שדה מזהה מטרה. קבעו אותו בעמוד ICD.',
   'err.INVALID_BINS': 'מספר עמודות לא תקין.',
   'err.INVALID_WINDOW': 'החלון צריך להיות ארוך מ-0 דקות.',
+  'fnt.label': 'זמן בשמות הקבצים',
+  'fnt.help': 'איך זמן ההקלטה כתוב בשמות הקבצים, למשל yyyy-MM-dd_HH-mm-ss (yyyy שנה, MM חודש, dd יום, HH שעה, mm דקה, ss שנייה; שעון {zone}). אז הקבצים נבחרים לפי הזמן הזה; קבצים בלעדיו, או כשהשדה ריק, לפי מתי נכתבו (LastModified).',
+  'fnt.named': '{n} מתוך {total} קבצים מתוזמנים לפי השם',
+  'err.INVALID_FILE_NAME_PATTERN': 'אי אפשר לקרוא זמנים לפי התבנית "{pattern}": {reason}.',
 };

@@ -3,6 +3,7 @@ package com.pcapplayer.autotag.job;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.pcapplayer.autotag.archive.ArchiveObject;
 import com.pcapplayer.autotag.archive.ArchiveService;
+import com.pcapplayer.autotag.archive.FileNameTime;
 import com.pcapplayer.autotag.archive.TimeSpan;
 import com.pcapplayer.autotag.rules.TagRule;
 import com.pcapplayer.common.Json;
@@ -71,10 +72,21 @@ public class TagJobService {
      * @param purpose     null = TAG
      * @param eventFromUs for an event scan: the event's start (epoch µs); with eventToUs
      * @param relevantPartsOnly save each matched file as one record per part with relevant data (null = no)
+     * @param fileNameTimePattern for an archive folder: how to read capture times from file names ({@link FileNameTime});
+     *                            null = the configured pattern, blank = none (S3 LastModified)
      */
     public record CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
                                 List<JobInput> files, List<String> keys, String folder, boolean recursive, Long fromUs, Long toUs,
-                                String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs, Boolean relevantPartsOnly) {
+                                String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs, Boolean relevantPartsOnly,
+                                String fileNameTimePattern) {
+
+        /** With the configured file-name pattern. */
+        public CreateRequest(String categoryId, List<String> ruleIds, boolean evaluateOnly, ESourceKind kind,
+                             List<JobInput> files, List<String> keys, String folder, boolean recursive, Long fromUs, Long toUs,
+                             String createdBy, EJobPurpose purpose, Long eventFromUs, Long eventToUs, Boolean relevantPartsOnly) {
+            this(categoryId, ruleIds, evaluateOnly, kind, files, keys, folder, recursive, fromUs, toUs, createdBy, purpose,
+                    eventFromUs, eventToUs, relevantPartsOnly, null);
+        }
 
         EJobPurpose purposeOrTag() {
             return purpose == null ? EJobPurpose.TAG : purpose;
@@ -240,12 +252,16 @@ public class TagJobService {
 
     // ------------------------------------------------------------------ reads
 
-    /** What auto-tagging can do here, for the UI. */
-    public record Capabilities(boolean archiveConfigured, int maxFilesPerRun) {
+    /**
+     * What auto-tagging can do here, for the UI.
+     *
+     * @param fileNameTimePattern the archive's configured file-name time pattern (null = none)
+     */
+    public record Capabilities(boolean archiveConfigured, int maxFilesPerRun, String fileNameTimePattern, String fileNameTimeZone) {
     }
 
     public Capabilities capabilities() {
-        return new Capabilities(archive.configured(), settings.maxFilesPerRun());
+        return new Capabilities(archive.configured(), settings.maxFilesPerRun(), archive.defaultPattern(), archive.zone());
     }
 
     /** How many archive files (and bytes) a selection holds, before the job is created. */
@@ -253,10 +269,11 @@ public class TagJobService {
         if (request == null || request.kind() == null || request.kind().local()) {
             throw ApiException.badRequest("TAGJOB_SOURCE_REQUIRED", "Choose archive files or an archive folder");
         }
+        FileNameTime names = archive.names(request.fileNameTimePattern());
         List<ArchiveObject> objects = request.kind() == ESourceKind.ARCHIVE_FILES
                 ? archive.selectFiles(request.keys())
-                : archive.selectFolder(request.folder(), request.recursive(), span(request));
-        return archive.preview(objects);
+                : archive.selectFolder(request.folder(), request.recursive(), span(request), names);
+        return archive.preview(objects, names);
     }
 
     /** Every auto-tagging job, newest first, without per-file details. */
@@ -348,7 +365,7 @@ public class TagJobService {
         };
     }
 
-    /** @param span for an archive folder: only objects last modified inside it (null = all) */
+    /** @param span for an archive folder: only objects whose time (in the name, else LastModified) is inside it (null = all) */
     private List<JobInput> inputsOf(CreateRequest request, TimeSpan span) {
         return switch (request.kind()) {
             case LOCAL_FILES, LOCAL_FOLDER -> {
@@ -358,7 +375,8 @@ public class TagJobService {
                         .toList();
             }
             case ARCHIVE_FILES -> toInputs(archive.selectFiles(request.keys()));
-            case ARCHIVE_FOLDER -> toInputs(archive.selectFolder(request.folder(), request.recursive(), span));
+            case ARCHIVE_FOLDER -> toInputs(archive.selectFolder(request.folder(), request.recursive(), span,
+                    archive.names(request.fileNameTimePattern())));
         };
     }
 

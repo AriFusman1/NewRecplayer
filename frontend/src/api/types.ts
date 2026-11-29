@@ -645,6 +645,8 @@ export interface CreateTagJob {
   eventToUs?: number;
   /** Save each matched file as one record per part with relevant data. */
   relevantPartsOnly?: boolean;
+  /** Archive folder: how capture times are written in file names; undefined = the configured one, '' = S3 LastModified. */
+  fileNameTimePattern?: string;
 }
 
 export interface ArchiveObject {
@@ -665,9 +667,14 @@ export interface ArchivePreview {
   maxFiles: number;
   overLimit: boolean;
   sample: ArchiveObject[];
+  /** Files timed by the time in their name (the others by LastModified). */
+  namedCount: number;
 }
 
 export interface AutoTagCapabilities {
   archiveConfigured: boolean;
   maxFilesPerRun: number;
+  /** The archive's configured file-name time pattern; null = files are timed by LastModified. */
+  fileNameTimePattern: string | null;
+  fileNameTimeZone: string;
 }

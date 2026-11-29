@@ -38,6 +38,9 @@ archive-s3:
   path-style: true
   # optional: the folder the archive browser starts at
   root-prefix: ""
+  # optional: how capture times are written in file names (e.g. "yyyy-MM-dd_HH-mm-ss"); empty = S3 LastModified
+  file-name-time-pattern: ""
+  file-name-time-zone: "Asia/Jerusalem"
 
 # auto-tag:
 #   max-files-per-run: 500

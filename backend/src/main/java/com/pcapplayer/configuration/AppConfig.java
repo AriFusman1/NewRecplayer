@@ -82,9 +82,12 @@ public record AppConfig(Server server, Storage storage, S3 s3, String workDir, C
      * application never writes to it or deletes from it. An empty bucket turns the archive sources off.
      *
      * @param rootPrefix the archive browser cannot go above this prefix
+     * @param fileNameTimePattern how capture times are written in file names (e.g. {@code yyyy-MM-dd_HH-mm-ss}); empty =
+     *                            files are timed by S3 LastModified
+     * @param fileNameTimeZone    the time zone of those times (default Asia/Jerusalem)
      */
     public record ArchiveS3(String endpoint, String region, String bucket, String accessKey, String secretKey,
-                            boolean pathStyle, String rootPrefix) {
+                            boolean pathStyle, String rootPrefix, String fileNameTimePattern, String fileNameTimeZone) {
 
         public boolean configured() {
             return bucket != null && !bucket.isBlank();
@@ -94,7 +97,8 @@ public record AppConfig(Server server, Storage storage, S3 s3, String workDir, C
         @Override
         public String toString() {
             return "ArchiveS3[endpoint=" + endpoint + ", region=" + region + ", bucket=" + bucket + ", accessKey=" + accessKey
-                    + ", secretKey=" + Secrets.mask(secretKey) + ", pathStyle=" + pathStyle + ", rootPrefix=" + rootPrefix + "]";
+                    + ", secretKey=" + Secrets.mask(secretKey) + ", pathStyle=" + pathStyle + ", rootPrefix=" + rootPrefix
+                    + ", fileNameTimePattern=" + fileNameTimePattern + ", fileNameTimeZone=" + fileNameTimeZone + "]";
         }
     }
 
