@@ -108,9 +108,14 @@ included, either may be left empty). It appears once some ICD has a track ID fie
 
 - records whose ICD has no track field are hidden;
 - each record card shows its track count;
-- the counts come from `GET /api/records/track-counts`. Counting decodes each record once; the server caches
-  the result by record, its last change, its ICD and the track field, so later searches are instant. The cache
-  is in memory, so the first search after a restart counts again (4 records at a time).
+- the counts come from `GET /api/records/track-counts`. Counting decodes each record once and stores the count
+  with the record (`trackStats`), so it survives restarts and every pod sees it. A record is counted again (4 at a
+  time) only when its ICD, the ICD's track field or its range changed.
+
+**Tracks over time**: next to a card's track count, **over time** shows distinct tracks per bin over the record
+(60 bars; hover for the time and count). In the record's **Edit** dialog, **Cut to the busiest window** sets the
+times to the window of N minutes (default 5) of the saved record with the most distinct tracks (the earliest of
+equal windows, always inside the record). Save to keep the cut.
 
 An ICD that is the own ICD of any record cannot be deleted (`409 ICD_IN_USE_BY_RECORDS`).
 
@@ -148,6 +153,8 @@ Environment variables: `EVENTS_MAX_RECORDS`, `EVENTS_ARCHIVE_MARGIN_MINUTES`.
 | `PUT /api/events/{id}/targets` | `{targets: {recordId: {host, port}}}`: where the records were played |
 | `GET` / `PUT /api/icds/{id}/settings` | `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
 | `GET /api/records/track-counts` | record id → distinct tracks, for the records whose ICD has a track ID field |
+| `GET /api/records/{id}/tracks-timeline?bins=60` | `{totalTracks, bins: [{startUs, endUs, tracks, reports}]}` (`422 NO_TRACK_FIELD` without a track field) |
+| `GET /api/records/{id}/busiest?minutes=5` | `{startUs, endUs, tracks, totalTracks}`: the window with the most distinct tracks |
 | `POST /api/records/icd` | `{recordIds, icdId}` (null = back to the category's) → `{updated}` |
 | `POST /api/records/detect-icd` | `{recordIds, apply}` → per record the best ICD, every candidate's score, and whether it was saved |
 | `POST /api/tag-jobs` with `purpose: "EVENT_SCAN"` | an archive scan: `kind` ARCHIVE_FOLDER or ARCHIVE_FILES, `categoryId`, `eventFromUs`, `eventToUs` |

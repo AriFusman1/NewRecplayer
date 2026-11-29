@@ -10,6 +10,7 @@ import { formatBytes, formatDuration, formatMs, formatNumber, formatUs } from '.
 import { ModeBadge, Warnings } from '../common/Badges';
 import { MiniBars } from '../graphs/BarGraph';
 import { EditRecordDialog } from './EditRecordDialog';
+import { TrackTimelinePanel } from './TrackTimelinePanel';
 import { MessageCounts } from '../autotag/MessageCounts';
 import { Icon } from '../common/Icon';
 import { Confirm } from '../common/Modal';
@@ -34,6 +35,7 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
   const { run } = useAction();
   const [dialog, setDialog] = useState<'play' | 'edit' | 'delete' | null>(null);
   const [showStats, setShowStats] = useState(false);
+  const [showTracks, setShowTracks] = useState(false);
   /** Set when every replay slot on the server is taken: Play is disabled and says why. */
   const full = useRoom().blockedFor(1);
   const category = categoryById.get(record.categoryId);
@@ -81,7 +83,11 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
         <Meta label={t('card.duration')} value={<span className="ltr">{formatDuration(stats.durationUs)}</span>} />
         <Meta label={t('card.messages')} value={<>{formatNumber(stats.messageCount)} · {formatBytes(stats.bytes)}{stats.protocol === 'TCP' && <span className="muted"> · {t('card.connections', { n: stats.connections })}</span>}</>} />
         <Meta label={t('card.ports')} value={<span className="mono">{record.ports.join(', ')}</span>} />
-        {trackCount !== undefined && <Meta label={t('card.tracks')} value={<span className="strong">{trackCount}</span>} />}
+        {trackCount !== undefined && <Meta label={t('card.tracks')} value={<>
+          <span className="strong">{trackCount}</span>{' '}
+          <button className="btn ghost sm" aria-expanded={showTracks} onClick={(e) => { e.stopPropagation(); setShowTracks(!showTracks); }}>
+            {showTracks ? t('tl.hide') : t('tl.show')}</button>
+        </>} />}
         <Meta label={t('card.ip')} value={record.ip ? <span className="mono ltr">{record.ip}</span> : <span className="muted">{t('card.allIps')}</span>} />
         <Meta label={t('card.file')} value={file ? <span className="ellipsis" title={file.originalName}>{file.originalName} · {formatBytes(file.size)}</span> : '—'} wide />
         <Meta label={t('card.icd')} value={record.icdId
@@ -90,6 +96,7 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
             ? <><span className="mono ltr">{category.icdId}</span> <span className="muted small">({t('card.icdFromCategory')})</span></>
             : <span className="muted">{t('card.noIcd')}</span>} wide />
       </div>
+      {showTracks && trackCount !== undefined && <TrackTimelinePanel recordId={record.id} />}
       {tags.length > 0 && (
         <div className="rc-tags" aria-label={t('upload.tags')}>
           <Icon name="tag" size={13} />

@@ -39,6 +39,10 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
   /** '' = the category's ICD. */
   const [icdId, setIcdId] = useState(record.icdId ?? '');
   const categoryIcd = categoryById.get(categoryId)?.icdId ?? null;
+  const [busiestMinutes, setBusiestMinutes] = useState('5');
+  // the saved record's ICD has a track field: its busiest window can be found
+  const savedIcd = icds.find((icd) => icd.id === (record.icdId ?? categoryById.get(record.categoryId)?.icdId));
+  const countsTracks = !!savedIcd && savedIcd.settings.trackOpcode !== null && savedIcd.settings.trackIdPath !== null;
   const valid = name.trim() && categoryId && startUs !== null && endUs !== null;
   // another user deleted the record (or its category, which deletes the record)
   const gone = loaded && !recordById.has(record.id);
@@ -81,6 +85,17 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
     if (valueUs !== null) setFieldEndUs(valueUs);
   };
 
+  /** Cuts the range to the busiest window of the saved record (the most distinct tracks). */
+  const cutToBusiest = async () => {
+    const minutes = Number(busiestMinutes);
+    if (!(minutes > 0)) return;
+    await run(async () => {
+      const found = await api.busiestWindow(record.id, minutes);
+      setRangeFromGraph(found.startUs, found.endUs);
+      toast('info', t('tl.cut', { n: found.tracks, total: found.totalTracks }));
+    });
+  };
+
   const save = async () => {
     if (!valid) return;
     const saved = await run(() => api.updateRecord(record.id,
@@ -115,6 +130,14 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
         <TimeField label={t('upload.start')} valueUs={fieldStartUs} onChange={setStart} boundsUs={file} />
         <TimeField label={t('upload.end')} valueUs={fieldEndUs} isEnd onChange={setEnd} boundsUs={file} />
       </div>
+      {countsTracks && (
+        <div className="row wrap" style={{ gap: 8 }}>
+          <label className="small">{t('tl.cutLabel')} <input className="input" type="number" min={0.1} step={0.5} style={{ width: 80 }}
+            value={busiestMinutes} onChange={(e) => setBusiestMinutes(e.target.value)} /></label>
+          <button className="btn sm" disabled={busy || !(Number(busiestMinutes) > 0)} onClick={() => void cutToBusiest()}>{t('tl.cutButton')}</button>
+          <span className="hint small muted">{t('tl.cutHint')}</span>
+        </div>
+      )}
       <TagInput selected={tagIds} onChange={setTagIds} />
       <div className="field">
         <label>{t('edit.icd')}</label>

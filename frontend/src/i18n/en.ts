@@ -787,6 +787,18 @@ export const en = {
   'sug.use': 'Use',
   'sug.defaultName': 'Event {time}',
   'err.INVALID_MIN_RECORDS': 'An event needs at least 2 records.',
+  'tl.title': 'Tracks over time',
+  'tl.show': 'over time',
+  'tl.hide': 'hide',
+  'tl.summary': '{n} distinct tracks; at most {max} in one bar',
+  'tl.bin': '{time}: {n} tracks',
+  'tl.cutLabel': 'Busiest window (minutes)',
+  'tl.cutButton': 'Cut to the busiest window',
+  'tl.cutHint': 'Sets the times to the window of the saved record with the most distinct tracks.',
+  'tl.cut': '{n} of {total} tracks in this window',
+  'err.NO_TRACK_FIELD': 'The ICD of "{name}" has no track ID field. Set it on the ICDs page.',
+  'err.INVALID_BINS': 'Invalid number of bins.',
+  'err.INVALID_WINDOW': 'The window must be longer than 0 minutes.',
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -2,7 +2,7 @@ import type {
   Catalog, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
   Session, Tag, UploadResult, IcdSummary, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
   DecodeReport, TagRule, TagRulesView, TagJob, TagJobSummary, CreateTagJob, ArchiveFolder, ArchivePreview,
-  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, EventSuggestions, CreateEvent, PcapEvent,
+  AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, EventSuggestions, TrackTimeline, BusiestWindow, CreateEvent, PcapEvent,
 } from './types';
 
 /** An error answer from the backend: `code` is translated by the UI. */
@@ -149,6 +149,10 @@ export const api = {
     call<IcdSettings>('PUT', `/api/icds/${encodeURIComponent(icdId)}/settings`, settings),
   /** Record id → distinct tracks, for the records whose ICD has a track ID field. */
   trackCounts: () => call<Record<string, number>>('GET', '/api/records/track-counts'),
+  /** Distinct tracks per bin over the record's range. */
+  trackTimeline: (recordId: string, bins: number) => call<TrackTimeline>('GET', `/api/records/${recordId}/tracks-timeline?bins=${bins}`),
+  /** The `minutes`-long window of the record with the most distinct tracks. */
+  busiestWindow: (recordId: string, minutes: number) => call<BusiestWindow>('GET', `/api/records/${recordId}/busiest?minutes=${minutes}`),
   /** Gives the records this ICD; null = back to their category's. */
   setRecordsIcd: (recordIds: string[], icdId: string | null) =>
     call<{ updated: number }>('POST', '/api/records/icd', { recordIds, icdId }),

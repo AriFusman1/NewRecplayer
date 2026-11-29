@@ -954,7 +954,8 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `POST /api/events/search`, `POST /api/events/suggestions`, `POST /api/events`, `PUT` / `DELETE /api/events/{id}` | events: records overlapping a range with their relevance, suggested events, save, edit, delete (see [docs/events.md](docs/events.md)) |
 | `GET` / `PUT /api/icds/{id}/settings` | an ICD's `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
 | `POST /api/relevant-parts` | `{draft: {uploadId or fileId, categoryId, ports, ip, startUs, endUs}, icdId?, gapSeconds?, marginSeconds?, minSeconds?}` → the parts with relevant data |
-| `GET /api/records/track-counts` | record id → distinct tracks (values of the ICD's track ID field), cached per record |
+| `GET /api/records/track-counts` | record id → distinct tracks (values of the ICD's track ID field), stored with each record |
+| `GET /api/records/{id}/tracks-timeline`, `GET /api/records/{id}/busiest` | distinct tracks per time bin; the N-minute window with the most tracks |
 | `POST /api/records/icd`, `POST /api/records/detect-icd` | give records an ICD (`{recordIds, icdId}`, null = the category's) / find each record's ICD (`{recordIds, apply}`) |
 | `POST` / `PUT` / `DELETE /api/playlists[/{id}]` | saved playlists |
 | `GET /api/history` | recent runs |

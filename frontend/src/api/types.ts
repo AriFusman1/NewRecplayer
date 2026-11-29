@@ -154,6 +154,25 @@ export interface EventSearchRow {
 }
 
 /** A moment when several records have relevant data together, proposed as an event. */
+/** Distinct tracks per time bin over a record. */
+export interface TrackTimeline {
+  recordId: string;
+  icdId: string;
+  startUs: number;
+  endUs: number;
+  totalTracks: number;
+  bins: { startUs: number; endUs: number; tracks: number; reports: number }[];
+}
+
+/** The window of a record with the most distinct tracks. */
+export interface BusiestWindow {
+  recordId: string;
+  startUs: number;
+  endUs: number;
+  tracks: number;
+  totalTracks: number;
+}
+
 export interface EventSuggestion {
   fromUs: number;
   toUs: number;

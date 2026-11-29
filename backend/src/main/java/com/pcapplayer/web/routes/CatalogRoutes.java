@@ -39,6 +39,10 @@ public final class CatalogRoutes {
         mountRecords(router, http, catalog.records(), cache);
         mountDecoding(router, http, catalog.decoding());
         router.get("/api/records/track-counts").handler(context -> http.blocking(context, () -> catalog.tracks().counts()));
+        router.get("/api/records/:id/tracks-timeline").handler(context -> http.blocking(context, () ->
+                catalog.trackTimeline().timeline(id(context), intParam(context, "bins"))));
+        router.get("/api/records/:id/busiest").handler(context -> http.blocking(context, () ->
+                catalog.trackTimeline().busiest(id(context), doubleParam(context, "minutes"))));
         router.post("/api/relevant-parts").handler(context -> http.blocking(context, () ->
                 catalog.relevantParts().find(Http.body(context, RelevantPartsService.Request.class))));
         mountTaxonomy(router, http, catalog.taxonomy());
@@ -78,6 +82,17 @@ public final class CatalogRoutes {
             return Integer.parseInt(value.trim());
         } catch (NumberFormatException e) {
             throw ApiException.badRequest("INVALID_PARAM", name + " must be an integer");
+        }
+    }
+
+    private static Double doubleParam(RoutingContext context, String name) {
+        String value = context.request().getParam(name);
+        if (value == null || value.isBlank()) return null;
+
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("INVALID_PARAM", name + " must be a number");
         }
     }
 
