@@ -377,12 +377,19 @@ public class RecordService {
      *
      * @param tagIds      the part's tags; null = the capture's
      * @param description the part's description; null = the capture's
+     * @param ports       the part's ports; null = the capture's
+     * @param name        the part's file-style name ("capture [5001].pcap"); null = "capture (part N).pcap"
      */
-    public record PartRange(long startUs, long endUs, List<String> tagIds, String description) {
+    public record PartRange(long startUs, long endUs, List<String> tagIds, String description, List<Integer> ports, String name) {
 
         /** With the capture's tags and description. */
         public PartRange(long startUs, long endUs) {
-            this(startUs, endUs, null, null);
+            this(startUs, endUs, null, null, null, null);
+        }
+
+        /** With the capture's ports and the usual part name. */
+        public PartRange(long startUs, long endUs, List<String> tagIds, String description) {
+            this(startUs, endUs, tagIds, description, null, null);
         }
     }
 
@@ -394,18 +401,21 @@ public class RecordService {
     public TaggedSave saveTaggedParts(TaggedCapture capture, List<PartRange> parts) {
         if (parts.size() <= 1) {
             PartRange only = parts.isEmpty() ? new PartRange(capture.startUs(), capture.endUs()) : parts.get(0);
-            return saveTagged(withRange(capture, only, capture.name()));
+            return saveTagged(withRange(capture, only, only.name() == null ? capture.name() : only.name()));
         }
-        TaggedSave first = saveTagged(withRange(capture, parts.get(0), partName(capture.name(), 1)));
+        PartRange firstPart = parts.get(0);
+        TaggedSave first = saveTagged(withRange(capture, firstPart, firstPart.name() == null ? partName(capture.name(), 1) : firstPart.name()));
         if (first.updatedExisting()) return first;
         Record firstRecord = repo.record(first.recordIds().get(0));
         List<String> ids = new ArrayList<>(first.recordIds());
 
         for (int i = 1; i < parts.size(); i++) {
             PartRange part = parts.get(i);
-            CreateRequest request = new CreateRequest(null, firstRecord.fileId(), recordName(partName(capture.name(), i + 1)),
+            CreateRequest request = new CreateRequest(null, firstRecord.fileId(),
+                    recordName(part.name() == null ? partName(capture.name(), i + 1) : part.name()),
                     part.description() == null ? capture.description() : part.description(), capture.categoryId(),
-                    part.tagIds() == null ? capture.tagIds() : part.tagIds(), capture.ports(), null, part.startUs(), part.endUs(),
+                    part.tagIds() == null ? capture.tagIds() : part.tagIds(), part.ports() == null ? capture.ports() : part.ports(),
+                    null, part.startUs(), part.endUs(),
                     capture.createdBy(), "NEW_NAME", capture.icdId());
             ids.add(create(request, capture.tagging()).id());
         }
@@ -414,7 +424,8 @@ public class RecordService {
 
     private static TaggedCapture withRange(TaggedCapture capture, PartRange part, String name) {
         return new TaggedCapture(capture.pcap(), name, capture.size(), capture.sha256(), capture.summary(), capture.categoryId(),
-                capture.ports(), part.startUs(), part.endUs(), part.description() == null ? capture.description() : part.description(),
+                part.ports() == null ? capture.ports() : part.ports(), part.startUs(), part.endUs(),
+                part.description() == null ? capture.description() : part.description(),
                 part.tagIds() == null ? capture.tagIds() : part.tagIds(), capture.tagging(), capture.createdBy(), capture.icdId());
     }
 
@@ -532,6 +543,63 @@ public class RecordService {
                 }
             }
             return changed;
+        });
+    }
+
+    /**
+     * Split by port: the record's ports, each as its own record ("name [5001]") on the same stored file, with the same
+     * range, category, tags, ICD and IP filter, so each plays only its own port's packets.
+     *
+     * @param ports          the ports to make records of; null or empty = all the record's ports
+     * @param deleteOriginal also delete the record; its events then hold the new records instead
+     */
+    public record SplitRequest(List<Integer> ports, boolean deleteOriginal, String createdBy) {
+    }
+
+    /** @return the new records, in port order */
+    public List<Record> splitByPort(String id, SplitRequest request) {
+        Record original = catalog.requireRecord(id);
+        if (original.ports().size() < 2) throw ApiException.unprocessable("SPLIT_ONE_PORT", "The record has only one port");
+        List<Integer> ports = request == null || request.ports() == null || request.ports().isEmpty()
+                ? original.ports() : List.copyOf(new LinkedHashSet<>(request.ports()));
+
+        for (Integer port : ports) {
+            if (port == null || !original.ports().contains(port)) {
+                throw ApiException.badRequest("SPLIT_UNKNOWN_PORT", "Every port must be one of the record's ports");
+            }
+            Preview preview = preview(new Draft(null, original.fileId(), original.categoryId(), List.of(port), original.ip(),
+                    original.startUs(), original.endUs()));
+
+            if (!preview.errors().isEmpty()) {
+                throw ApiException.unprocessable("SPLIT_PORT_EMPTY", Map.of("port", port), "A port has no messages in the record's range");
+            }
+        }
+        String createdBy = request == null ? null : request.createdBy();
+        List<Record> created = new ArrayList<>();
+
+        for (Integer port : ports.stream().sorted().toList()) {
+            created.add(create(new CreateRequest(null, original.fileId(), original.name() + " [" + port + "]", original.description(),
+                    original.categoryId(), original.tagIds(), List.of(port), original.ip(), original.startUs(), original.endUs(),
+                    Strings.isBlank(createdBy) ? original.createdBy() : createdBy, "NEW_NAME", original.icdId()), original.tagging()));
+        }
+        if (request != null && request.deleteOriginal()) replaceInEvents(original, created);
+        return created;
+    }
+
+    /** The new records join the original's events, then the original is deleted (which takes it out of them). */
+    private void replaceInEvents(Record original, List<Record> created) {
+        catalog.mutate(() -> {
+            if (repo.record(original.id()) == null) return; // deleted meanwhile
+
+            for (Event event : repo.events()) {
+                if (!event.recordIds().contains(original.id())) continue;
+                List<String> ids = new ArrayList<>(event.recordIds());
+                created.stream().map(Record::id).filter(newId -> !ids.contains(newId)).forEach(ids::add);
+                Event updated = new Event(event.id(), event.name(), event.description(), event.fromUs(), event.toUs(), ids,
+                        event.createdBy(), event.createdAtMs(), System.currentTimeMillis(), event.targets());
+                writeToStorage(() -> repo.putEvent(updated));
+            }
+            deleteRecordAndOrphanFile(original.id());
         });
     }
 

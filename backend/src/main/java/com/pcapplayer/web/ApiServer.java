@@ -1,6 +1,7 @@
 package com.pcapplayer.web;
 
 import com.pcapplayer.autotag.archive.ArchiveService;
+import com.pcapplayer.sensorTimeline.ArchiveTimelineService;
 import com.pcapplayer.autotag.job.TagJobService;
 import com.pcapplayer.cluster.ClusterNode;
 import com.pcapplayer.errorHandling.ApiException;
@@ -43,7 +44,8 @@ public class ApiServer {
      */
     public record Services(CatalogService catalog, UploadService uploads, FileCache cache,
                            ReplayEngine engine, LiveHub hub, BlobStore store, BooleanSupplier ready,
-                           TagJobService tagJobs, ArchiveService archive, SessionControl sessions, ClusterNode cluster) {
+                           TagJobService tagJobs, ArchiveService archive, SessionControl sessions, ClusterNode cluster,
+                           ArchiveTimelineService archiveTimeline) {
     }
 
     private ApiServer() {
@@ -64,8 +66,9 @@ public class ApiServer {
             else Http.error(context, ApiException.unavailable("NOT_READY", Map.of(), "Server is starting (loading metadata)"));
         });
         CatalogRoutes.mount(router, http, services.catalog(), services.cache());
-        IcdRoutes.mount(router, http, services.catalog().icds(), services.catalog().timeFix());
-        EventRoutes.mount(router, http, services.catalog().events(), services.catalog().suggestions());
+        IcdRoutes.mount(router, http, services.catalog().icds(), services.catalog().timeFix(), services.catalog().icdSources());
+        EventRoutes.mount(router, http, services.catalog().events(), services.catalog().suggestions(),
+                services.catalog().sensorTimeline(), services.archiveTimeline());
         AutoTagRoutes.mount(router, http, services.catalog().tagRules(), services.tagJobs(), services.archive());
         ReplayRoutes.mount(router, http, services.engine(), services.sessions());
 

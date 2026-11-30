@@ -62,6 +62,8 @@ public final class CatalogRoutes {
                 Map.of("updated", records.retag(Http.body(context, RecordService.RetagRequest.class)))));
         router.put("/api/records/:id").handler(context -> http.blocking(context, () ->
                 records.update(id(context), Http.body(context, RecordService.UpdateRequest.class))));
+        router.post("/api/records/:id/split-ports").handler(context -> http.blocking(context, () ->
+                records.splitByPort(id(context), Http.body(context, RecordService.SplitRequest.class))));
         router.delete("/api/records/:id").handler(context -> http.blockingVoid(context, () -> records.delete(id(context))));
         router.get("/api/records/:id/download").handler(context -> download(context, records, cache));
     }

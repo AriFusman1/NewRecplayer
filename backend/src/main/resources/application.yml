@@ -93,6 +93,9 @@ archive-s3:
   file-name-time-pattern: ""
   # the time zone of those times
   file-name-time-zone: "Asia/Jerusalem"
+  # the sensors timeline reads the folders under the root whose names start with this, one per server
+  # (e.g. paz-opr01/, paz-opr02/); every pcap below them, each with its sensors on different ports
+  server-folder-prefix: "paz-opr"
 
 events:
   # an event search checks at most this many records that overlap its time range

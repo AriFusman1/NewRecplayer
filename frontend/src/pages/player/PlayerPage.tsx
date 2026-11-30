@@ -9,7 +9,7 @@ import { useRoom } from '../../state/live';
 import { MIN_PLAY_TOGETHER } from '../../util/target';
 import { Icon } from '../../components/common/Icon';
 import { PlaylistDrawer } from '../../components/playlist/PlaylistDrawer';
-import { DateTimeField } from '../../components/common/DateTimeField';
+import { TimeRangePicker } from '../../components/common/TimeRangePicker';
 import { PlayTogetherDialog } from '../../components/playback/PlayTogetherDialog';
 import { EventPicker } from '../../components/events/EventPicker';
 import { BulkIcdDialog } from '../../components/records/BulkIcdDialog';
@@ -17,7 +17,8 @@ import { BulkTagDialog } from '../../components/records/BulkTagDialog';
 import { RecordCard } from '../../components/records/RecordCard';
 import { toggleIn } from '../../util/list';
 import { matchesQuery } from '../../util/records';
-import { formatUs, parseBoundUs, readDateTime } from '../../util/time';
+import { formatUs } from '../../util/time';
+import { EMPTY_RANGE, resolveOpenRange, type TimeRange } from '../../util/timeRange';
 import { effectiveIcdId } from '../../util/icdTarget';
 import { useIcds } from '../../state/icds';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -48,8 +49,7 @@ export function PlayerPage() {
   const [categoryId, setCategoryId] = useState('');
   const [mode, setMode] = useState<Mode | ''>('');
   const [tagIds, setTagIds] = useState<string[]>([]);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [range, setRange] = useState<TimeRange>(EMPTY_RANGE);
   // auto-tagging filters: answered by the server from its index of the records' message statistics
   const [rule, setRule] = useState('');
   const [opcode, setOpcode] = useState('');
@@ -88,11 +88,8 @@ export function PlayerPage() {
   /** Why Play together cannot start now, or null. One record is played with Play. */
   const playBlocked = selected.length < MIN_PLAY_TOGETHER ? t('select.tooFew') : blockedFor(selected.length);
 
-  // NaN = typed but not a valid date (the field turns red and the filter is ignored)
-  const fromUs = from ? parseBoundUs(from, false) ?? NaN : null;
-  const toUs = to ? parseBoundUs(to, true) ?? NaN : null;
-  // "to" before "from" matches nothing: both fields turn red with an explanation
-  const reversed = fromUs !== null && toUs !== null && fromUs > toUs;
+  // relative bounds ("now-6h") are resolved when the range is picked, so the list does not move by itself
+  const { fromUs, toUs } = useMemo(() => resolveOpenRange(range) ?? { fromUs: null, toUs: null }, [range]);
 
   const visibleTags = catalog.tags;
   const ruleNames = useMemo(() => [...new Set(catalog.records.flatMap((record) => record.tagging?.matchedRules ?? []))].sort(),
@@ -149,22 +146,22 @@ export function PlayerPage() {
       .filter((record) => !categoryId || record.categoryId === categoryId)
       .filter((record) => !mode || categoryById.get(record.categoryId)?.mode === mode)
       .filter((record) => tagIds.every((id) => record.tagIds.includes(id)))
-      .filter((record) => fromUs === null || Number.isNaN(fromUs) || record.endUs >= fromUs)
-      .filter((record) => toUs === null || Number.isNaN(toUs) || record.startUs <= toUs)
+      .filter((record) => fromUs === null || record.endUs >= fromUs)
+      .filter((record) => toUs === null || record.startUs <= toUs)
       .sort((left, right) => right.createdAtMs - left.createdAtMs);
   }, [catalog.records, query, categoryId, mode, tagIds, fromUs, toUs, categoryById, statIds, onlyRecord, event, icdFilter,
     trackFilterOn, trackCounts, minTracksN, maxTracksN]);
 
   /** Filters folded under "More filters" that are set: the fold says how many, and opens by itself when some are. */
-  const moreActive = [icdFilter, trackFilterOn, mode, from || to, rule, opcode].filter(Boolean).length;
+  const moreActive = [icdFilter, trackFilterOn, mode, range.from || range.to, rule, opcode].filter(Boolean).length;
   const [showMore, setShowMore] = useState(moreActive > 0);
   useEffect(() => {
     if (moreActive > 0) setShowMore(true);
   }, [moreActive > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-  const filtered = query || categoryId || mode || tagIds.length || from || to || rule || opcode || onlyRecord || event || icdFilter
+  const filtered = query || categoryId || mode || tagIds.length || range.from || range.to || rule || opcode || onlyRecord || event || icdFilter
     || trackFilterOn;
   const clear = () => {
-    setQuery(''); setCategoryId(''); setMode(''); setTagIds([]); setFrom(''); setTo(''); setRule(''); setOpcode(''); setMinCount('1');
+    setQuery(''); setCategoryId(''); setMode(''); setTagIds([]); setRange(EMPTY_RANGE); setRule(''); setOpcode(''); setMinCount('1');
     setIcdFilter(''); setMinTracks(''); setMaxTracks('');
     if (onlyRecord || eventId) setSearchParams({});
   };
@@ -255,11 +252,7 @@ export function PlayerPage() {
               </select>
               <div className="range-filter" title={t('player.rangeHint')}>
                 <span className="range-label"><Icon name="calendar" size={15} />{t('player.recordedTime')}</span>
-                <DateTimeField value={from} invalid={Number.isNaN(fromUs) || reversed} placeholder={t('player.from')} onChange={setFrom}
-                  dayTime="start" maxDay={readDateTime(to)} />
-                <span className="muted" aria-hidden="true">–</span>
-                <DateTimeField value={to} invalid={Number.isNaN(toUs) || reversed} placeholder={t('player.to')} onChange={setTo}
-                  dayTime="end" minDay={readDateTime(from)} />
+                <TimeRangePicker value={range} onChange={setRange} optional />
               </div>
               {ruleNames.length > 0 && (
                 <select className="select" value={rule} onChange={(e) => setRule(e.target.value)} aria-label={t('player.matchedRule')}>
@@ -284,7 +277,6 @@ export function PlayerPage() {
               )}
           </div>
         )}
-        {reversed && <p className="filter-error">{t('player.rangeReversed')}</p>}
         {event && (
           <div className="event-bar">
             <Icon name="bolt" size={15} />

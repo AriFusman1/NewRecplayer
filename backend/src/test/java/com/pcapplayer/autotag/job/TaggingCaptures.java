@@ -43,6 +43,39 @@ final class TaggingCaptures {
         return bytes;
     }
 
+    static final int SECOND_PORT = 5001;
+
+    /**
+     * Two TCP connections one after the other: 10.0.0.1:40000 → :5000 carrying {@code first}, then 10.0.0.1:40001 →
+     * :5001 carrying {@code second}; each with its handshake, every packet 1 ms after the previous one.
+     */
+    static byte[] twoPortCapture(Path scratch, byte[][] first, byte[][] second) throws IOException {
+        List<CaptureFiles.Frame> frames = new ArrayList<>();
+        long ts = connection(frames, START_NANOS, 40000, SERVER_PORT, first);
+        connection(frames, ts + STEP_NANOS, 40001, SECOND_PORT, second);
+        Path file = Files.createTempFile(scratch, "capture", ".pcap");
+        CaptureFiles.writePcap(file, CaptureFiles.LINKTYPE_ETHERNET, frames);
+        byte[] bytes = Files.readAllBytes(file);
+        Files.delete(file);
+        return bytes;
+    }
+
+    /** @return the time of the last frame */
+    private static long connection(List<CaptureFiles.Frame> frames, long ts, int clientPort, int serverPort, byte[][] messages) {
+        long clientSeq = 1000;
+        frames.add(frame(ts, "10.0.0.1", "10.0.0.2", Frames.tcp(clientPort, serverPort, clientSeq, 0, Frames.SYN, new byte[0])));
+        frames.add(frame(ts += STEP_NANOS, "10.0.0.2", "10.0.0.1", Frames.tcp(serverPort, clientPort, 9000, clientSeq + 1, Frames.SYN | Frames.ACK, new byte[0])));
+        clientSeq++;
+        frames.add(frame(ts += STEP_NANOS, "10.0.0.1", "10.0.0.2", Frames.tcp(clientPort, serverPort, clientSeq, 9001, Frames.ACK, new byte[0])));
+
+        for (byte[] message : messages) {
+            frames.add(frame(ts += STEP_NANOS, "10.0.0.1", "10.0.0.2",
+                    Frames.tcp(clientPort, serverPort, clientSeq, 9001, Frames.PSH | Frames.ACK, message)));
+            clientSeq += message.length;
+        }
+        return ts;
+    }
+
     /** Capture time of the n-th message (0-based) in {@link #tcpCapture}. */
     static long messageNanos(int n) {
         return START_NANOS + (3 + n) * STEP_NANOS;

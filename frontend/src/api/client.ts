@@ -1,6 +1,6 @@
 import type {
-  Catalog, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
-  Session, Tag, UploadResult, IcdSummary, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
+  Catalog, ArchiveMessageTimeline, MessageTimeline, SensorCut, SensorTimeline, ArchiveCut, ArchiveTimeline, CaptureSummary, Category, HistoryEntry, ItemRequest, Mode, PcapRecord, Preview, SavedPlaylist, SavedPlaylistItem,
+  Session, Tag, UploadResult, IcdSummary, IcdSourcesView, IcdSourcesConfig, IcdConvertResult, IcdTree, TimeFixView, TimeFixSaveResult, MessageTimeFix,
   DecodeReport, TagRule, TagRulesView, TagJob, TagJobSummary, CreateTagJob, ArchiveFolder, ArchivePreview,
   AutoTagCapabilities, FileStatus, IcdSettings, RecordDetection, JobPurpose, RelevantPartsResult, EventSearchResult, EventSuggestions, TrackTimeline, BusiestWindow, CreateEvent, PcapEvent,
 } from './types';
@@ -18,12 +18,21 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 /** Sends an already-serialized JSON body (e.g. a file's text) as is. */
 async function send<T>(method: string, path: string, jsonText?: string): Promise<T> {
+  return request<T>(method, path, jsonText, jsonText === undefined ? undefined : 'application/json');
+}
+
+/** Sends a file's bytes as the body. */
+async function sendFile<T>(path: string, file: Blob): Promise<T> {
+  return request<T>('POST', path, file, 'application/octet-stream');
+}
+
+async function request<T>(method: string, path: string, body: BodyInit | undefined, contentType: string | undefined): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
       method,
-      headers: jsonText === undefined ? undefined : { 'content-type': 'application/json' },
-      body: jsonText,
+      headers: contentType === undefined ? undefined : { 'content-type': contentType },
+      body,
     });
   } catch {
     throw new ApiError(0, 'NETWORK', {}, 'Server unreachable');
@@ -102,6 +111,9 @@ export const api = {
   updateRecord: (id: string, body: UpdateBody) =>
     call<PcapRecord>('PUT', `/api/records/${id}`, body),
   deleteRecord: (id: string) => call<void>('DELETE', `/api/records/${id}`),
+  /** One record per port on the same file; with deleteOriginal the record is replaced (also in its events). */
+  splitRecord: (id: string, body: { ports: number[]; deleteOriginal: boolean; createdBy: string }) =>
+    call<PcapRecord[]>('POST', `/api/records/${id}/split-ports`, body),
   downloadUrl: (id: string) => `/api/records/${id}/download`,
 
   createCategory: (name: string, mode: Mode) => call<Category>('POST', '/api/categories', { name, mode }),
@@ -143,8 +155,15 @@ export const api = {
   icdTree: (id: string) => call<IcdTree>('GET', `/api/icds/${encodeURIComponent(id)}/tree`),
   /** Uploads an ICD file's text (JSON ICD format); the same id replaces the uploaded one. */
   uploadIcd: (jsonText: string) => send<IcdSummary>('POST', '/api/icds', jsonText),
+  /** The classes and enums of a GwMessenger sources jar, to choose the header and an opcode per message. */
+  inspectIcdSources: (jar: File) => sendFile<IcdSourcesView>('/api/icds/sources/inspect', jar),
+  /** Converts a sources jar (base64) with a config into ICD JSON, checked but not saved (save it with uploadIcd). */
+  convertIcdSources: (sources: string, config: IcdSourcesConfig) =>
+    call<IcdConvertResult>('POST', '/api/icds/sources/convert', { sources, config }),
   deleteIcd: (id: string) => call<void>('DELETE', `/api/icds/${encodeURIComponent(id)}`),
   icdJsonUrl: (id: string) => `/api/icds/${encodeURIComponent(id)}/json`,
+  /** An uploaded ICD's JSON, parsed (an annotation-style one holds the converter's config too). */
+  icdJson: (id: string) => call<Record<string, unknown>>('GET', `/api/icds/${encodeURIComponent(id)}/json`),
   saveIcdSettings: (icdId: string, settings: Omit<IcdSettings, 'icdId'>) =>
     call<IcdSettings>('PUT', `/api/icds/${encodeURIComponent(icdId)}/settings`, settings),
   /** Record id → distinct tracks, for the records whose ICD has a track ID field. */
@@ -205,6 +224,17 @@ export const api = {
   suggestEvents: (minRecords: number, gapSeconds: number, marginSeconds: number) =>
     call<EventSuggestions>('POST', '/api/events/suggestions', { minRecords, gapSeconds, marginSeconds }),
   createEvent: (body: CreateEvent) => call<PcapEvent>('POST', '/api/events', body),
+  sensorTimeline: (body: { fromUs: number; toUs: number; bins: number; icdId?: string }) =>
+    call<SensorTimeline>('POST', '/api/sensor-timeline', body),
+  /** Decoded messages per sensor and message type (records decoded with their ICD); icdId keeps that ICD's records only. */
+  sensorMessages: (body: { fromUs: number; toUs: number; bins: number; icdId?: string }) =>
+    call<MessageTimeline>('POST', '/api/sensor-timeline/messages', body),
+  cutSensorTimeline: (body: SensorCut) => call<PcapEvent>('POST', '/api/sensor-timeline/cut', body),
+  archiveTimeline: (body: { fromUs: number; toUs: number; bins: number }) => call<ArchiveTimeline>('POST', '/api/archive-timeline', body),
+  /** Archive sensors' decoded messages per type (each file decoded once with the sensor's category ICD, and kept). */
+  archiveMessages: (body: { fromUs: number; toUs: number; bins: number; icdId?: string }) =>
+    call<ArchiveMessageTimeline>('POST', '/api/archive-timeline/messages', body),
+  cutArchiveTimeline: (body: ArchiveCut) => call<PcapEvent>('POST', '/api/archive-timeline/cut', body),
   updateEvent: (id: string, body: { name?: string; description?: string; recordIds?: string[] }) =>
     call<PcapEvent>('PUT', `/api/events/${id}`, body),
   deleteEvent: (id: string) => call<void>('DELETE', `/api/events/${id}`),

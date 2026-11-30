@@ -1,3 +1,4 @@
+import { IcdFromSourcesCard } from '../../components/icd/IcdFromSourcesCard';
 import { IcdsCard } from '../../components/icd/IcdsCard';
 import { useI18n } from '../../i18n';
 import { useIcds } from '../../state/icds';
@@ -15,7 +16,10 @@ export function IcdsPage() {
         </div>
       </div>
       <div className="narrow-page">
-        <IcdsCard icds={icds} reload={reload} />
+        <div className="stack-lg">
+          <IcdsCard icds={icds} reload={reload} />
+          <IcdFromSourcesCard icds={icds} reload={reload} />
+        </div>
       </div>
     </div>
   );

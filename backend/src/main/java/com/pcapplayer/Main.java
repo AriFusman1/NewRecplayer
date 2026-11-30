@@ -1,6 +1,7 @@
 package com.pcapplayer;
 
 import com.pcapplayer.autotag.archive.ArchiveService;
+import com.pcapplayer.sensorTimeline.ArchiveTimelineService;
 import com.pcapplayer.autotag.archive.S3ArchiveStore;
 import com.pcapplayer.autotag.job.JobCluster;
 import com.pcapplayer.autotag.job.TagJobService;
@@ -111,13 +112,17 @@ public final class Main {
                         TimeUnit.MINUTES.toMicros(Math.max(0, config.events().archiveMarginMinutes()))),
                 Clock.systemUTC(), cluster == null ? JobCluster.NONE : new ClusterJobs(cluster, new ClusterForwarder(cluster)));
         if (cluster != null) uploads.share(new ClusterUploads(cluster));
+        ArchiveTimelineService archiveTimeline = new ArchiveTimelineService(archive, new CaptureScanner(extractionSettings),
+                new MessageExtractor(extractionSettings), catalog.records(), catalog.events(), catalog.taxonomy(), uploads, catalog.icds(),
+                new ArchiveTimelineService.Settings(config.archiveS3().serverFolderPrefix(), config.autoTag().maxFilesPerRun(),
+                        TimeUnit.MINUTES.toMicros(Math.max(0, config.events().archiveMarginMinutes())), work));
 
         Vertx vertx = Vertx.vertx(new VertxOptions()
                 .setMaxWorkerExecuteTime(MAX_WORKER_EXECUTE_MINUTES).setMaxWorkerExecuteTimeUnit(TimeUnit.MINUTES));
         hub.start(vertx, sessions);
         AtomicBoolean ready = new AtomicBoolean();
         startHttp(vertx, config, new ApiServer.Services(catalog, uploads, cache, engine, hub, store, ready::get,
-                tagJobs, archive, sessions, cluster));
+                tagJobs, archive, sessions, cluster, archiveTimeline));
         schedulePurge(vertx, uploads, tagJobs);
         loadMetadata(vertx, repo, catalog, ready, tagJobs, postgres == null ? () -> { } : () -> {
             CatalogImport.importIfEmpty(postgres, new BlobDocumentStore(store));

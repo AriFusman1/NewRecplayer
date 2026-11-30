@@ -6,6 +6,7 @@ import com.pcapplayer.autotag.rules.RuleMatchAnalyzer;
 import com.pcapplayer.autotag.rules.RuleOutcome;
 import com.pcapplayer.icd.analysis.ActivityAnalyzer;
 import com.pcapplayer.icd.analysis.IcdDetector;
+import com.pcapplayer.icd.analysis.MessageAnalyzer;
 import com.pcapplayer.icd.analysis.MessageCountAnalyzer;
 import com.pcapplayer.icd.analysis.RelevanceAnalyzer;
 import com.pcapplayer.icd.decode.DecodeStats;
@@ -40,6 +41,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
@@ -67,8 +69,17 @@ final class FileTagger {
     private static final long MIN_BIN_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
     private static final long MAX_BIN_NANOS = TimeUnit.SECONDS.toNanos(1);
 
-    /** One record to save when cutting by the rules' matches: epoch µs (both inclusive) and the rules matched in it. */
-    record MatchPart(long startUs, long endUs, List<String> rules) {
+    /**
+     * One record to save when cutting by the rules' matches: epoch µs (both inclusive) and the rules matched in it.
+     *
+     * @param port with one record per port, the port it plays; null = the file's ports
+     * @param name with one record per port, its file-style name; null = the usual part name
+     */
+    record MatchPart(long startUs, long endUs, List<String> rules, Integer port, String name) {
+
+        MatchPart(long startUs, long endUs, List<String> rules) {
+            this(startUs, endUs, rules, null, null);
+        }
     }
 
     /** Everything a job's files share. {@code icd} is null only in an event scan; {@code rules} is null there. */
@@ -141,20 +152,27 @@ final class FileTagger {
         DecodedPortsAnalyzer decodedPorts = new DecodedPortsAnalyzer(context.mode());
         Set<Long> keepAlives = new HashSet<>(icds.settingsOrEmpty(context.icd().id()).keepAliveOpcodes());
         RelevanceAnalyzer relevance = new RelevanceAnalyzer(keepAlives);
-        ActivityAnalyzer activity = new ActivityAnalyzer(keepAlives, matchRanges == null ? MAX_BIN_NANOS
-                : Math.max(MIN_BIN_NANOS, Math.min(MAX_BIN_NANOS, matchRanges.gapNanos() / 10)));
+        long gapNanos = matchRanges == null ? RuleMatchAnalyzer.DEFAULT_RANGE_GAP_NANOS : matchRanges.gapNanos();
+        long binNanos = matchRanges == null ? MAX_BIN_NANOS : Math.max(MIN_BIN_NANOS, Math.min(MAX_BIN_NANOS, gapNanos / 10));
+        ActivityAnalyzer activity = new ActivityAnalyzer(keepAlives, binNanos);
+        PerPortAnalyzer perPort = !context.job().perPort() ? null : new PerPortAnalyzer(context.mode(), () -> new PerPortAnalyzer.PortAnalyzers(
+                new RuleMatchAnalyzer(context.rules(), context.live().cancelled::get, gapNanos), new ActivityAnalyzer(keepAlives, binNanos)));
+        List<MessageAnalyzer> analyzers = new ArrayList<>(List.of(counts, rules, decodedPorts, relevance, activity));
+        if (perPort != null) analyzers.add(perPort);
+        MessageAnalyzer[] all = analyzers.toArray(MessageAnalyzer[]::new);
         DecodeStats stats;
 
         if (ports.isEmpty()) {
-            stats = ScriptDecoder.decode(emptyScript(context.mode()), 0, context.icd(), counts, rules, decodedPorts, relevance, activity);
+            stats = ScriptDecoder.decode(emptyScript(context.mode()), 0, context.icd(), all);
         } else {
             ExtractionFilter filter = ExtractionFilter.ofMicros(context.mode(), ports, null, summary.startUs(), summary.endUs());
             ReplayScript script = extractor.extract(opened.path(), filter).script();
-            stats = ScriptDecoder.decode(script, filter.startNanos(), context.icd(), counts, rules, decodedPorts, relevance, activity);
+            stats = ScriptDecoder.decode(script, filter.startNanos(), context.icd(), all);
         }
         if (context.live().cancelled.get()) throw new CancellationException();
 
-        RuleOutcome outcome = rules.outcome();
+        boolean splitPorts = perPort != null && perPort.byPort().size() > 1;
+        RuleOutcome outcome = splitPorts ? perPort.combined() : rules.outcome();
         List<MessageTypeCount> typeCounts = counts.counts().stream()
                 .map(count -> new MessageTypeCount(count.opcode(), count.name(), count.count())).toList();
         long parseErrors = stats.count(EDecodeProblem.PARSE_ERROR);
@@ -169,8 +187,8 @@ final class FileTagger {
         } else {
             TaggingStats tagging = new TaggingStats(context.icd().id(), stats.messages(), typeCounts, parseErrors, unknown,
                     outcome.matchedRules(), context.job().id(), clock.millis());
-            List<MatchPart> matchParts = matchRanges == null ? null
-                    : matchParts(outcome.ranges(), activity.bursts(matchRanges.gapNanos()), matchRanges, summary);
+            List<MatchPart> matchParts = splitPorts ? portParts(perPort, matchRanges, summary, opened.name())
+                    : matchRanges == null ? null : matchParts(outcome.ranges(), activity.bursts(matchRanges.gapNanos()), matchRanges, summary);
             RecordService.TaggedSave saved = save(context, opened, summary, decodedPorts.ports(), outcome, tagging,
                     matchParts == null ? partsOf(context, relevance, summary.startUs(), summary.endUs()) : null, matchParts);
             status = saved.updatedExisting() ? EFileStatus.MATCHED_EXISTING_UPDATED : EFileStatus.MATCHED_SAVED;
@@ -275,6 +293,36 @@ final class FileTagger {
         return parts;
     }
 
+    /**
+     * "One record per port": for each port whose own rules matched, its salvos ({@link #matchParts} on its own matches
+     * and activity), or one part from its first match to the end; named "capture [port]" ("capture [port] (part N)").
+     */
+    static List<MatchPart> portParts(PerPortAnalyzer perPort, MatchRanges cut, CaptureSummary summary, String fileName) {
+        List<MatchPart> parts = new ArrayList<>();
+
+        for (Map.Entry<Integer, PerPortAnalyzer.PortAnalyzers> entry : perPort.byPort().entrySet()) {
+            RuleOutcome outcome = entry.getValue().rules().outcome();
+            if (!outcome.matched()) continue;
+            List<MatchPart> portParts = cut != null
+                    ? matchParts(outcome.ranges(), entry.getValue().activity().bursts(cut.gapNanos()), cut, summary)
+                    : List.of(new MatchPart(Math.max(summary.startUs(), TimeUnit.NANOSECONDS.toMicros(outcome.firstMatchNanos())),
+                    summary.endUs(), outcome.matchedRules()));
+
+            for (int i = 0; i < portParts.size(); i++) {
+                MatchPart part = portParts.get(i);
+                String suffix = " [" + entry.getKey() + "]" + (portParts.size() > 1 ? " (part " + (i + 1) + ")" : "");
+                parts.add(new MatchPart(part.startUs(), part.endUs(), part.rules(), entry.getKey(), withSuffix(fileName, suffix)));
+            }
+        }
+        return parts;
+    }
+
+    /** "capture.pcap", " [5001]" → "capture [5001].pcap". */
+    private static String withSuffix(String fileName, String suffix) {
+        int dot = fileName.lastIndexOf('.');
+        return dot > 0 ? fileName.substring(0, dot) + suffix + fileName.substring(dot) : fileName + suffix;
+    }
+
     private static FileResult scanResult(int index, JobInput input, OpenedPcap opened, EFileStatus status, String icdId,
                                          DecodeStats stats, List<RelevanceAnalyzer.TypeCount> counts) {
         return new FileResult(index, input.name(), input.path(), input.size(), opened.gzipped(), status,
@@ -306,7 +354,7 @@ final class FileTagger {
 
                 for (MatchPart part : matchParts) {
                     ranges.add(new RecordService.PartRange(part.startUs(), part.endUs(), taxonomy.ensureTags(part.rules()),
-                            "Auto-tagged: " + String.join(", ", part.rules())));
+                            "Auto-tagged: " + String.join(", ", part.rules()), part.port() == null ? null : List.of(part.port()), part.name()));
                 }
                 parts = ranges;
             }

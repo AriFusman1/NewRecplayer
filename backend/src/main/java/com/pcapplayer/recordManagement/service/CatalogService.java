@@ -61,6 +61,8 @@ public class CatalogService {
     private final RelevantPartsService relevantParts;
     private final EventSuggestionService suggestions;
     private final TrackTimelineService trackTimeline;
+    private final SensorTimelineService sensorTimeline;
+    private final IcdSourcesService icdSources;
 
     public CatalogService(CatalogRepository repo, UploadService uploads, FileCache cache, CachingExtractor extractor,
                           IcdRegistry builtInIcds, int maxBins, Clock clock, Runnable onChange) {
@@ -85,6 +87,8 @@ public class CatalogService {
         this.relevantParts = new RelevantPartsService(support, records, icds);
         this.suggestions = new EventSuggestionService(support, decoding, icds);
         this.trackTimeline = new TrackTimelineService(support, decoding, icds);
+        this.icdSources = new IcdSourcesService(icds);
+        this.sensorTimeline = new SensorTimelineService(support, records, events, decoding, icds, maxEventRecords);
     }
 
     public RecordService records() {
@@ -137,6 +141,14 @@ public class CatalogService {
 
     public TrackTimelineService trackTimeline() {
         return trackTimeline;
+    }
+
+    public SensorTimelineService sensorTimeline() {
+        return sensorTimeline;
+    }
+
+    public IcdSourcesService icdSources() {
+        return icdSources;
     }
 
     public Catalog catalog() {

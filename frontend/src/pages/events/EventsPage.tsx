@@ -5,6 +5,7 @@ import type { AutoTagCapabilities, EventSuggestion, PcapEvent } from '../../api/
 import { EditEventDialog } from '../../components/events/EditEventDialog';
 import { EventBuilder, type EventPreset } from '../../components/events/EventBuilder';
 import { EventSuggestions } from '../../components/events/EventSuggestions';
+import { SensorTimeline } from '../../components/events/SensorTimeline';
 import { Icon } from '../../components/common/Icon';
 import { Confirm } from '../../components/common/Modal';
 import { useI18n } from '../../i18n';
@@ -51,6 +52,7 @@ export function EventsPage() {
         </div>
       </div>
       <div className="stack-lg">
+        {capabilities && <SensorTimeline archiveConfigured={capabilities.archiveConfigured} />}
         <div ref={builderRef}>
           <EventBuilder archiveConfigured={capabilities?.archiveConfigured ?? false} onSaved={() => undefined} preset={preset}
             defaultPattern={capabilities?.fileNameTimePattern ?? null} zone={capabilities?.fileNameTimeZone} />

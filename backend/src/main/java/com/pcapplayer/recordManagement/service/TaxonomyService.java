@@ -7,6 +7,7 @@ import com.pcapplayer.recordManagement.model.Tag;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.pcapplayer.recordManagement.service.CatalogSupport.nameExists;
@@ -47,10 +48,41 @@ public class TaxonomyService {
         return catalog.mutate(() -> {
             Category old = catalog.requireCategory(id);
             checkCategoryName(trimmedName, id);
-            Category category = new Category(id, trimmedName, old.mode(), old.createdAtMs(), old.icdId());
+            Category category = new Category(id, trimmedName, old.mode(), old.createdAtMs(), old.icdId(), old.sensors());
             writeToStorage(() -> catalog.repo.putCategory(category));
             return category;
         });
+    }
+
+    /**
+     * Archive sensors to categories: each "server:port" key joins its category and leaves any other one.
+     *
+     * @param sensors sensor key → category id
+     */
+    public void mapSensors(Map<String, String> sensors) {
+        if (sensors == null || sensors.isEmpty()) return;
+
+        catalog.mutate(() -> {
+            for (String categoryId : sensors.values()) {
+                catalog.requireCategory(categoryId);
+            }
+
+            for (Category category : catalog.repo.categories()) {
+                List<String> kept = new ArrayList<>(category.sensors().stream().filter(key -> !sensors.containsKey(key)).toList());
+
+                sensors.forEach((key, categoryId) -> {
+                    if (categoryId.equals(category.id()) && !kept.contains(key)) kept.add(key);
+                });
+                if (kept.equals(category.sensors())) continue;
+                Category updated = category.withSensors(kept);
+                writeToStorage(() -> catalog.repo.putCategory(updated));
+            }
+        });
+    }
+
+    /** The category an archive sensor ("server:port") belongs to, or null. */
+    public Category categoryOfSensor(String key) {
+        return catalog.repo.categories().stream().filter(category -> category.sensors().contains(key)).findFirst().orElse(null);
     }
 
     public int categoryUsage(String id) {

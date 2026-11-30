@@ -15,6 +15,8 @@ export interface Category {
   createdAtMs: number;
   /** The ICD its messages follow; null when none is set. */
   icdId: string | null;
+  /** Archive sensors ("server:port") remembered for this category by the sensors timeline. */
+  sensors?: string[];
 }
 
 export interface Tag {
@@ -651,6 +653,8 @@ export interface CreateTagJob {
   fileNameTimePattern?: string;
   /** One record per stretch where the rules matched (not with relevantPartsOnly). */
   matchRanges?: MatchRanges;
+  /** A file with several ports: records per port, each with its own rules and salvos. */
+  perPort?: boolean;
 }
 
 /** "Where the rules matched": margins before and after each stretch, and the pause that starts a new one (seconds). */
@@ -688,4 +692,156 @@ export interface AutoTagCapabilities {
   /** The archive's configured file-name time pattern; null = files are timed by LastModified. */
   fileNameTimePattern: string | null;
   fileNameTimeZone: string;
+}
+
+/** One sensor of the sensors timeline: a category's port and its packets per bin. */
+export interface SensorLine {
+  categoryId: string;
+  categoryName: string;
+  port: number;
+  packets: number;
+  counts: number[];
+}
+
+/** Every sensor in the recordings of a time range (epoch µs); `records` overlap the range. */
+export interface SensorTimeline {
+  fromUs: number;
+  toUs: number;
+  binUs: number;
+  lines: SensorLine[];
+  records: number;
+}
+
+/** Cuts a window of the sensors timeline into an event of new records. */
+export interface SensorCut {
+  name: string;
+  description: string;
+  fromUs: number;
+  toUs: number;
+  sensors: { categoryId: string; port: number }[];
+  createdBy: string;
+}
+
+/** One archive sensor (a server folder and a port) and its packets per bin; categoryId is null until one is chosen. */
+export interface ArchiveSensorLine {
+  server: string;
+  port: number;
+  sensor: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  packets: number;
+  counts: number[];
+}
+
+/** The archive's sensors in a time range: its server folders and every pcap below them read for packets per port. */
+export interface ArchiveTimeline {
+  fromUs: number;
+  toUs: number;
+  binUs: number;
+  servers: string[];
+  lines: ArchiveSensorLine[];
+  files: number;
+  unreadable: number;
+}
+
+/** Cuts a window of the archive timeline into an event; each sensor's category is remembered. */
+export interface ArchiveCut {
+  name: string;
+  description: string;
+  fromUs: number;
+  toUs: number;
+  sensors: { server: string; port: number; categoryId: string }[];
+  createdBy: string;
+}
+
+/** One message type of one sensor (a category's port), decoded with `icdId`, and its messages per bin. */
+export interface MessageLine {
+  categoryId: string;
+  categoryName: string;
+  port: number;
+  icdId: string;
+  opcode: number;
+  name: string;
+  messages: number;
+  counts: number[];
+}
+
+/** The sensors' decoded messages per type over a range; `decoded` stretches were decoded, `withoutIcd` records skipped. */
+export interface MessageTimeline {
+  fromUs: number;
+  toUs: number;
+  binUs: number;
+  lines: MessageLine[];
+  decoded: number;
+  withoutIcd: number;
+}
+
+/** One message type of one archive sensor (server and port), decoded with its category's ICD, and its messages per bin. */
+export interface ArchiveMessageLine {
+  server: string;
+  port: number;
+  sensor: string;
+  categoryId: string;
+  categoryName: string;
+  icdId: string;
+  opcode: number;
+  name: string;
+  messages: number;
+  counts: number[];
+}
+
+/** The archive sensors' decoded messages per type; `withoutIcd` sensors have no category with an ICD yet. */
+export interface ArchiveMessageTimeline {
+  fromUs: number;
+  toUs: number;
+  binUs: number;
+  servers: string[];
+  lines: ArchiveMessageLine[];
+  files: number;
+  decoded: number;
+  withoutIcd: number;
+}
+
+/** One field of a class in a sources jar; `ordinal` is null without @Ordinal (the converter skips it). */
+export interface SourceField {
+  name: string;
+  type: string;
+  ordinal: number | null;
+}
+
+/** One class or enum of a sources jar. */
+export interface SourceClass {
+  name: string;
+  isEnum: boolean;
+  binaryData: boolean;
+  description: string | null;
+  fields: SourceField[];
+}
+
+/** What a GwMessenger sources jar holds. */
+export interface IcdSourcesView {
+  javaFiles: number;
+  classes: SourceClass[];
+  warnings: string[];
+}
+
+/** The converter's config (other keys of a saved ICD, like description or header.lengthUnit, are kept as they are). */
+export interface IcdSourcesConfig {
+  id: string;
+  name: string;
+  byteOrder?: string;
+  header: { class: string; opcodeField: string; lengthField?: string; lengthIncludesHeader: boolean; [key: string]: unknown };
+  messages: { opcode: string; class: string; name?: string; description?: string }[];
+  [key: string]: unknown;
+}
+
+/** A converted ICD, not saved yet; `problems` empty = it can be saved. */
+export interface IcdConvertResult {
+  id: string;
+  name: string;
+  messageCount: number;
+  json: string;
+  warnings: string[];
+  problems: { path: string; message: string }[];
+  replaces: boolean;
 }

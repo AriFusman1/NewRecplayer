@@ -62,8 +62,13 @@ Open **Auto tagging** in the bottom bar.
    - **The whole file**: one record, from the first message that counted for a matched rule to the end of the
      capture.
 
+   **One record per port**: a file with several ports (several sensors) is checked port by port. Each port gets
+   its own rules and its own salvos; every matching port is saved as its own records, named "name [5001]" (or
+   "name [5001] (part 1)", ...), tagged with the rules that matched on it, and playing only that port. A file with
+   one port is saved as usual.
+
    (Event scans can instead save the parts with relevant data, whatever the rules: *Save relevant parts only*.
-   The API still accepts `relevantPartsOnly` for auto-tagging runs.)
+   The API still accepts `relevantPartsOnly` for auto-tagging runs, but not together with one record per port.)
 5. **Start**. Local files are uploaded first (two at a time), then the run is queued. The run page
    opens.
 

@@ -23,8 +23,8 @@ replies from the service are read and discarded.
 - **Global limit**: at most 10 replays (configurable) run at once, for all users together.
 - **Now playing tab**: every running replay, live; replays started together share one card with a
   tab per record. Leaving the tab doesn't stop anything.
-- **History**: the last runs, with a filter under each column (text with suggestions, a calendar
-  for times, number ranges); filtered views live in the URL and can be shared.
+- **History**: the last runs, with a filter under each column (text with suggestions, a
+  Grafana-style time range picker for times, number ranges); filtered views live in the URL and can be shared.
 - **Remembers your targets**: each record pre-fills the IP and port it was last played to, and
   IP fields suggest your recent IPs. This is stored in your browser only.
 - **Shared**: everyone sees every running replay live and can stop it or edit upcoming items.
@@ -290,11 +290,20 @@ many of them are set and opens by itself when one is.
    The upload and the form are kept while you visit other pages (a dot on **Upload** shows one is
    open), so you can create a category or check another record and come back. Closing or reloading
    the browser tab asks first.
-3. **Player**: find records by search, category, mode, tags or recording time. The recording-time
-   fields take a date (the whole day), a date and HH, HH:MM or HH:MM:SS, typed or picked from the
-   calendar. Picking a day fills 00:00:00 in "from" and 23:59:59 in "to"; the "to" calendar starts
-   at the "from" day, and an end before the start is flagged. Then either:
+3. **Player**: find records by search, category, mode, tags or recording time. Every time range in the app (the
+   Player's recording time, History's Start and End, the event builder, the sensors timeline, an auto-tagging
+   folder's span) is one **time range picker**, as in Grafana: a button naming the range ("Any time", "Last 6
+   hours", or its two bounds) that opens one calendar for the whole range (click the first day, then the last;
+   they start at 00:00:00 and end at 23:59:59 unless a time is typed), From and To fields (a date, a date and HH,
+   HH:MM or HH:MM:SS, or relative to now: `now-6h`, `now/d`), the recently used ranges, and searchable quick
+   ranges (last 5 minutes to 90 days, today, yesterday, this or the previous week or month). Filters may leave
+   either side empty (**Clear** removes the range); relative ranges are resolved when picked. Where there is room,
+   **‹ ›** move the range back or forward by its length and the magnifier zooms out. Then either:
    - **Play** a single record, giving its target IP:port (or the port to listen on).
+   - A record with several ports (several sensors in one capture): **per port** next to its ports shows each port's
+     packets over the record's range. Tick ports and **Split into N records**: one record per port on the same stored
+     file (same range, category, tags and ICD, named "name [5001]"), each playing only its own port. *Delete this
+     record* (ticked by default) replaces the original, also in its events.
    - **Add to playlist**, or open the playlist and use **Add records…**.
    - **Edit** a record: name, description, times, tags, and its category. The times are a cut of the
      whole recording, shown on the same graph with the same arrows as when uploading. The category can only
@@ -330,8 +339,8 @@ many of them are set and opens by itself when one is.
    together share one card: an **All** tab with everyone's progress, a tab per record with its
    full live view, and **Stop all**.
 5. **History**: the last runs and how they ended, with a filter under each column header: text with
-   suggestions (Record, Category, Target, Started by, Playlist), from/to date and time fields for
-   Start and End (the same calendar and clock as everywhere else), `100` / `>100` / `<50` /
+   suggestions (Record, Category, Target, Started by, Playlist), the time range picker for
+   Start and End (relative ranges become exact times when picked), `100` / `>100` / `<50` /
    `100-500` for Messages, and the Result options. Filters live in the URL, so a filtered view can
    be shared.
 6. **Time fixing** (optional): rewrite the time fields inside messages to the moment they are sent.
@@ -449,6 +458,7 @@ All keys:
 | archive-s3.root-prefix | ARCHIVE_S3_ROOT_PREFIX | *(empty)* | the archive browser cannot go above it |
 | archive-s3.file-name-time-pattern | ARCHIVE_S3_FILE_NAME_TIME_PATTERN | *(empty = LastModified)* | how capture times are written in file names (`yyyy-MM-dd_HH-mm-ss`); archive folders are then filtered by that time. A run can give its own |
 | archive-s3.file-name-time-zone | ARCHIVE_S3_FILE_NAME_TIME_ZONE | Asia/Jerusalem | the time zone of times in file names |
+| archive-s3.server-folder-prefix | ARCHIVE_S3_SERVER_FOLDER_PREFIX | paz-opr | the sensors timeline reads the folders under the root whose names start with this, one per server; a sensor is a server and a port |
 | auto-tag.max-files-per-run | AUTO_TAG_MAX_FILES_PER_RUN | 500 | a bigger selection is refused before the run starts |
 | auto-tag.workers | AUTO_TAG_WORKERS | 4 | files processed in parallel within one run |
 | auto-tag.max-concurrent-jobs | AUTO_TAG_MAX_CONCURRENT_JOBS | 1 | runs at once; others wait in a queue |
@@ -475,7 +485,9 @@ docker build -t pcap-player:1.0.0 .
 ```
 
 The Dockerfile has three stages: build the UI, build the jar with the UI inside, then a small JRE
-runtime with libpcap. Optional build arguments:
+runtime with libpcap. The jar stage keeps the repository's layout, since the backend also compiles
+`tools/icd-converter`'s sources (the ICDs page's converter) and its tests read the skill's examples.
+Optional build arguments:
 
 | Build arg | Use |
 |---|---|
@@ -661,7 +673,11 @@ backend/                          Maven project; all versions pinned in pom.xml 
       archive/             ArchiveStore (read-only interface), S3ArchiveStore, ArchiveService, ArchivePaths,
                            TimeSpan, ArchiveSelection (time filter), FileNameTime (capture time in a file name)
       job/                 TagJobService (create, uploads, queue, cancel, restart), TagJobRunner (worker pool),
-                           FileTagger (one file: open → decode → evaluate → save), ServicePorts, TagJob, FileResult
+                           FileTagger (one file: open → decode → evaluate → save), ServicePorts, PerPortAnalyzer
+                           (one record per port), TagJob, FileResult
+    sensorTimeline/        the Events page's sensors timeline over the archive's server folders: ArchiveTimelineService
+                           (packets and message types per sensor, cutting a window into an event), ArchiveSummaries and
+                           ArchiveMessageCounts (each archive file read and decoded once, kept), TimeBins
     recordManagement/
       service/             business rules: RecordService (preview, create, edit, delete), TaxonomyService
                            (categories, tags), PlaylistService, RecordScriptSource (records → replay
@@ -669,6 +685,8 @@ backend/                          Maven project; all versions pinned in pom.xml 
                            TimeFixService (profiles), RecordDecodeService (debug decode, ICD detection),
                            TagRuleService (auto-tagging rules), EventService (event search and saved events),
                            TrackCountService (distinct tracks per record, cached),
+                           SensorTimelineService (the sensors timeline over the catalog's recordings),
+                           IcdSourcesService (ICDs from a GwMessenger sources jar, with the ICD converter),
                            CatalogService (entry point),
                            CatalogSupport (shared lock and helpers)
       model/               the stored data: Record, Category, Tag, PcapFile, SavedPlaylist, RecordStats, TaggingStats, Event
@@ -723,7 +741,8 @@ tools/gen_samples.py              generates test captures with known expected ou
 tools/gen_demo.py                 writes three plain demo captures (TCP server, TCP client, UDP) to try by hand
 tools/peer.py                     a stand-in service on this machine that prints what a replay delivers
 tools/load_test.py                10 replays at once against a running server: timing, HTTP latency, CPU
-tools/icd-converter/              annotated Java classes (legacy @Ordinal, @Bits, ...) → annotation-style ICD JSON
+tools/icd-converter/              annotated Java classes (legacy @Ordinal, @Bits, ...) → annotation-style ICD JSON;
+                                  its sources are also compiled into the backend (the ICDs page's converter)
 skills/icd-from-annotations/      the same conversion as a skill for a language model (SKILL.md, examples, checker)
 Dockerfile, docker-compose.yml
 ```
@@ -879,7 +898,17 @@ model: fields read by ordinal, consecutive `@Bits` cut from one chunk, sizes fro
 `@Custom`, `@Encoded`) end the decodable part of a message; the rest of its bytes are kept and sent as
 they are.
 
-There are two ways to write that JSON from the classes:
+There are three ways to write that JSON from the classes:
+
+- **In the GUI** (ICDs page → *ICD from GwMessenger sources*): upload the GwMessenger sources jar (the `-sources.jar`,
+  or a zip of the `.java` files; a compiled jar has no sources). The page lists its classes (with their Javadoc and
+  fields); choose the header class, its opcode and length fields and the byte order, and type an opcode for each message
+  class. **Convert** runs the converter below on the jar in the backend (read in place, nothing extracted; at most
+  20,000 `.java` files and 200 MB) and checks the result with the ICD loader: its problems and the converter's notes
+  are listed. **Save** stores it like an uploaded ICD (in the catalog, so in PostgreSQL when there is one; the same id
+  replaces it), or **Download JSON**. For a new version of the jar, **Start from** a saved ICD: its id, name, header
+  and opcodes are filled in (the config is part of the ICD JSON), and message classes the jar no longer has are listed.
+  Each step is a separate request with nothing kept in between, so it works with several pods.
 
 - **The converter** (Java 17): reads the `.java` files with JavaParser, so it needs neither the
   annotation library nor compiled classes. Give it the source folder and a small config naming the
@@ -965,6 +994,7 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `POST` / `PUT` / `DELETE /api/tags[/{id}]`, `POST /api/tags/{id}/merge` | tags; merge replaces the tag with `{intoId}` on every record, then deletes it |
 | `GET /api/icds`, `GET /api/icds/{id}/tree`, `GET /api/icds/{id}/json` | ICDs (Java and uploaded), one ICD's structure, an uploaded ICD's file |
 | `POST /api/icds` (body: the ICD JSON file, `content-type: application/json`), `DELETE /api/icds/{id}` | upload or replace an ICD (`422 ICD_INVALID` lists every problem with its JSON path); delete one no category uses |
+| `POST /api/icds/sources/inspect` (body: a sources jar), `POST /api/icds/sources/convert` `{sources (base64), config}` | a GwMessenger sources jar's classes and fields; the ICD JSON the converter makes with that config, with `problems` (empty = can be saved), `warnings` and `replaces`, not stored (`SOURCES_NOT_A_JAR`, `SOURCES_NO_JAVA`, `SOURCES_TOO_LARGE`, `ICD_CONFIG_INVALID`) |
 | `PUT /api/categories/{id}/icd` | `{icdId}` (null to clear): the ICD the category's messages follow |
 | `GET` / `PUT /api/icds/{id}/timefix` | the category's time-fix profile with its ICD tree and warnings / save `{messages: [{opcode, base: {path, kind}, fields: [...]}]}` |
 | `GET /api/records/{id}/decode?limit=&opcode=&icd=` | debug: the record decoded with its ICD (its own, else its category's; or `icd`): counts per opcode, decode problems, the first `limit` messages (default 100) with fields and byte locations |
@@ -972,12 +1002,15 @@ REST under `/api` (JSON). Times are epoch microseconds. Errors are
 | `GET` / `POST /api/categories/{id}/tag-rules`, `PUT` / `DELETE /api/categories/{id}/tag-rules/{ruleId}` | auto-tagging rules: list (with the ICD tree and warnings), create, edit, delete; `422` lists every problem |
 | `GET /api/auto-tag/capabilities` | `{archiveConfigured, maxFilesPerRun}` |
 | `GET /api/archive/browse?prefix=`, `POST /api/archive/preview` | browse the archive S3 / count the files (and bytes) a selection holds |
-| `GET` / `POST /api/tag-jobs`, `GET /api/tag-jobs/{id}?status=` | auto-tagging runs: list (`?purpose=EVENT_SCAN` for event scans), create (`422 TAGJOB_TOO_MANY_FILES` above the limit; `purpose: "EVENT_SCAN"` with `eventFromUs`/`eventToUs` for an event's archive scan; `matchRanges: {beforeSeconds, afterSeconds, gapSeconds}` saves one record per stretch where the rules matched, `400 INVALID_MATCH_RANGES`), one run with its per-file results |
+| `GET` / `POST /api/tag-jobs`, `GET /api/tag-jobs/{id}?status=` | auto-tagging runs: list (`?purpose=EVENT_SCAN` for event scans), create (`422 TAGJOB_TOO_MANY_FILES` above the limit; `purpose: "EVENT_SCAN"` with `eventFromUs`/`eventToUs` for an event's archive scan; `matchRanges: {beforeSeconds, afterSeconds, gapSeconds}` saves one record per stretch where the rules matched, `400 INVALID_MATCH_RANGES`; `perPort: true` saves records per port, `400 INVALID_PER_PORT`), one run with its per-file results |
 | `POST /api/tag-jobs/{id}/files/{index}` (raw body), `POST /api/tag-jobs/{id}/start`, `POST /api/tag-jobs/{id}/cancel` | upload a local file of an `UPLOADING` run, queue it once uploaded, cancel |
 | `POST /api/events/search`, `POST /api/events/suggestions`, `POST /api/events`, `PUT` / `DELETE /api/events/{id}` | events: records overlapping a range with their relevance, suggested events, save, edit, delete (see [docs/events.md](docs/events.md)) |
 | `GET` / `PUT /api/icds/{id}/settings` | an ICD's `{defaultHost, defaultPort, keepAliveOpcodes, trackOpcode, trackIdPath}` |
 | `POST /api/relevant-parts` | `{draft: {uploadId or fileId, categoryId, ports, ip, startUs, endUs}, icdId?, gapSeconds?, marginSeconds?, minSeconds?}` → the parts with relevant data |
 | `GET /api/records/track-counts` | record id → distinct tracks (values of the ICD's track ID field), stored with each record |
+| `POST /api/archive-timeline`, `POST /api/archive-timeline/messages`, `POST /api/archive-timeline/cut` | packets per archive sensor (server folder and port) over a range, read from the pcaps, or decoded messages per sensor and type (the sensor's category ICD; `icdId` filter); cut a window into stored records and an event, remembering each sensor's category |
+| `POST /api/sensor-timeline`, `POST /api/sensor-timeline/messages`, `POST /api/sensor-timeline/cut` | packets per sensor (category and port) over a range from the stored summaries, or decoded messages per sensor and message type (`icdId` keeps one ICD's recordings); cut a window into new records per ticked sensor and an event (see [docs/events.md](docs/events.md#sensors-timeline)) |
+| `POST /api/records/{id}/split-ports` | `{ports, deleteOriginal, createdBy}` → one record per port on the same file (`422 SPLIT_ONE_PORT`, `400 SPLIT_UNKNOWN_PORT`, `422 SPLIT_PORT_EMPTY`) |
 | `GET /api/records/{id}/tracks-timeline`, `GET /api/records/{id}/busiest` | distinct tracks per time bin; the N-minute window with the most tracks |
 | `POST /api/records/icd`, `POST /api/records/detect-icd` | give records an ICD (`{recordIds, icdId}`, null = the category's) / find each record's ICD (`{recordIds, apply}`) |
 | `POST` / `PUT` / `DELETE /api/playlists[/{id}]` | saved playlists |

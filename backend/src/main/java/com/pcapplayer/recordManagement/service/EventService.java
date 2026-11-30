@@ -155,6 +155,11 @@ public class EventService {
 
     // ------------------------------------------------------------------ saved events
 
+    /** True when an event already has this name (ignoring case). */
+    public boolean nameUsed(String name) {
+        return CatalogSupport.nameTaken(repo.events(), Event::name, Event::id, name == null ? "" : name.trim(), null);
+    }
+
     public Event create(CreateRequest request) {
         String name = requireName(request.name());
         long fromUs = requireTime(request.fromUs(), "fromUs");

@@ -33,6 +33,7 @@ export function AutoTagPage() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [evaluateOnly, setEvaluateOnly] = useState(false);
   const [save, setSave] = useState(DEFAULT_SAVE_CHOICE);
+  const [perPort, setPerPort] = useState(false);
   const [upload, setUpload] = useState<{ done: number; total: number } | null>(null);
   const [jobs, setJobs] = useState<TagJobSummary[]>([]);
   const categories = catalog.categories.filter((category) => category.icdId);
@@ -76,6 +77,7 @@ export function AutoTagPage() {
     const job = await api.createTagJob({
       categoryId, ruleIds, evaluateOnly, kind: selection.kind, createdBy: nickname,
       matchRanges: evaluateOnly ? undefined : matchRangesOf(save) ?? undefined,
+      perPort: !evaluateOnly && perPort,
       files: local ? selection.local.map(({ file, path }) => ({ name: file.name, path, size: file.size })) : undefined,
       keys: selection.kind === 'ARCHIVE_FILES' ? selection.keys : undefined,
       folder: selection.folder, recursive: selection.recursive, fromUs: selection.fromUs, toUs: selection.toUs,
@@ -162,6 +164,12 @@ export function AutoTagPage() {
             </label>
           </div>
           {!evaluateOnly && <SaveChoice value={save} onChange={setSave} />}
+          {!evaluateOnly && (
+            <label className="check-row" style={{ marginBottom: 12 }}>
+              <input type="checkbox" checked={perPort} onChange={(e) => setPerPort(e.target.checked)} />
+              <span><span className="strong">{t('at.perPort')}</span> <span className="small muted">{t('at.perPortHelp')}</span></span>
+            </label>
+          )}
           {missing.length > 0
             ? <p className="small run-plan missing">{t('at.missingIntro')} {missing.join(' · ')}</p>
             : <p className="small run-plan">{t(evaluateOnly ? 'at.planEvaluate' : 'at.planSave',

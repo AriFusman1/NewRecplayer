@@ -50,4 +50,9 @@ final class SourceIndex {
     Optional<TypeDeclaration<?>> find(String simpleName) {
         return Optional.ofNullable(types.get(simpleName));
     }
+
+    /** Every class and enum, by simple name in name order. */
+    List<TypeDeclaration<?>> all() {
+        return types.entrySet().stream().sorted(Map.Entry.comparingByKey()).<TypeDeclaration<?>>map(Map.Entry::getValue).toList();
+    }
 }

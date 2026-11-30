@@ -5,9 +5,9 @@ import type { ArchiveObject, ArchivePreview, SourceKind } from '../../api/types'
 import { useI18n, type MessageKey } from '../../i18n';
 import { useAction } from '../../state/feedback';
 import { chosenFiles, filterFolder, folderName, totalSize, type LocalFile } from '../../util/localFiles';
-import { parseBoundUs, readDateTime } from '../../util/time';
-import { DateTimeField } from '../common/DateTimeField';
+import { EMPTY_RANGE, resolveOpenRange, type TimeRange } from '../../util/timeRange';
 import { Icon } from '../common/Icon';
+import { TimeRangePicker } from '../common/TimeRangePicker';
 import { ArchiveBrowser } from './ArchiveBrowser';
 import { FileNameTimeField } from './FileNameTimeField';
 
@@ -50,19 +50,17 @@ export function SourcePicker({ archiveConfigured, onChange, defaultPattern = nul
   const [files, setFiles] = useState<File[]>([]);
   const [folderFiles, setFolderFiles] = useState<File[]>([]);
   const [recursive, setRecursive] = useState(true);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [range, setRange] = useState<TimeRange>(EMPTY_RANGE);
   const [prefix, setPrefix] = useState('');
   const [chosen, setChosen] = useState<Map<string, ArchiveObject>>(new Map());
   const [preview, setPreview] = useState<ArchivePreview | null>(null);
   const [pattern, setPattern] = useState(defaultPattern ?? '');
   useEffect(() => setPattern(defaultPattern ?? ''), [defaultPattern]);
 
-  // the span is typed in Israel time and becomes UTC epoch µs here; NaN = typed but invalid
-  const fromUs = from ? parseBoundUs(from, false) ?? NaN : null;
-  const toUs = to ? parseBoundUs(to, true) ?? NaN : null;
-  const spanInvalid = Number.isNaN(fromUs) || Number.isNaN(toUs) || (fromUs !== null && toUs !== null && fromUs > toUs);
-  const span = spanInvalid ? { fromUs: null, toUs: null } : { fromUs, toUs };
+  // the span is picked in Israel time and becomes UTC epoch µs here; relative bounds are resolved when picked
+  const resolvedSpan = useMemo(() => resolveOpenRange(range), [range]);
+  const spanInvalid = resolvedSpan === null;
+  const span = resolvedSpan ?? { fromUs: null, toUs: null };
   const usesSpan = kind === 'LOCAL_FOLDER' || kind === 'ARCHIVE_FOLDER';
 
   const local = useMemo(() => (kind === 'LOCAL_FILES' ? chosenFiles(files)
@@ -158,11 +156,7 @@ export function SourcePicker({ archiveConfigured, onChange, defaultPattern = nul
           </label>
           <div className="range-filter" title={t('at.spanHint')}>
             <span className="range-label"><Icon name="calendar" size={15} />{t('at.span')}</span>
-            <DateTimeField value={from} invalid={spanInvalid && from !== ''} placeholder={t('player.from')} onChange={setFrom}
-              dayTime="start" maxDay={readDateTime(to)} />
-            <span className="muted" aria-hidden="true">–</span>
-            <DateTimeField value={to} invalid={spanInvalid && to !== ''} placeholder={t('player.to')} onChange={setTo}
-              dayTime="end" minDay={readDateTime(from)} />
+            <TimeRangePicker value={range} onChange={setRange} optional invalid={spanInvalid} />
           </div>
         </div>
       )}

@@ -2,6 +2,7 @@ package com.pcapplayer.web.routes;
 
 import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.recordManagement.service.IcdService;
+import com.pcapplayer.recordManagement.service.IcdSourcesService;
 import com.pcapplayer.recordManagement.service.TimeFixService;
 import com.pcapplayer.web.Http;
 import io.vertx.core.buffer.Buffer;
@@ -19,7 +20,12 @@ public final class IcdRoutes {
     private IcdRoutes() {
     }
 
-    public static void mount(Router router, Http http, IcdService icds, TimeFixService timeFix) {
+    public static void mount(Router router, Http http, IcdService icds, TimeFixService timeFix, IcdSourcesService sources) {
+        // GwMessenger sources jar → ICD: list its classes (raw jar body), then convert with the chosen config (JSON)
+        router.post("/api/icds/sources/inspect").handler(context -> http.blocking(context, () ->
+                sources.inspect(context.body() == null || context.body().buffer() == null ? null : context.body().buffer().getBytes())));
+        router.post("/api/icds/sources/convert").handler(context -> http.blocking(context, () ->
+                sources.convert(Http.body(context, IcdSourcesService.ConvertRequest.class))));
         router.get("/api/icds").handler(context -> http.blocking(context, icds::list));
         router.get("/api/icds/:id/tree").handler(context -> http.blocking(context, () -> icds.tree(id(context))));
         router.get("/api/icds/:id/json").handler(context -> downloadJson(context, http, icds));

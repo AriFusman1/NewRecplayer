@@ -162,4 +162,20 @@ class TaxonomyServiceTest {
         assertEquals(404, assertThrows(ApiException.class, () -> taxonomy.mergeTag(north.id(), "missing")).status());
         assertEquals(List.of(north), fixture.repo.tags());
     }
+
+    @Test
+    void aSensorBelongsToOneCategoryAndMovesWhenMappedAgain() {
+        Category radar = fixture.category("Radar", EConnectionMode.UDP_SERVER);
+        Category sonar = fixture.category("Sonar", EConnectionMode.UDP_SERVER);
+
+        taxonomy.mapSensors(java.util.Map.of("paz-opr01:5000", radar.id(), "paz-opr01:5001", radar.id()));
+        taxonomy.mapSensors(java.util.Map.of("paz-opr01:5001", sonar.id()));
+
+        assertEquals(java.util.List.of("paz-opr01:5000"), fixture.repo.category(radar.id()).sensors());
+        assertEquals(java.util.List.of("paz-opr01:5001"), fixture.repo.category(sonar.id()).sensors());
+        assertEquals(sonar.id(), taxonomy.categoryOfSensor("paz-opr01:5001").id());
+        assertEquals(null, taxonomy.categoryOfSensor("paz-opr09:1"));
+        taxonomy.renameCategory(sonar.id(), "Sonar 2");
+        assertEquals(java.util.List.of("paz-opr01:5001"), fixture.repo.category(sonar.id()).sensors(), "renaming keeps the sensors");
+    }
 }

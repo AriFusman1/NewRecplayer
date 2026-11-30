@@ -14,7 +14,7 @@ A third way, for message classes written with the legacy `iaf.ofek.oryekarot.gen
 (`@Ordinal`, `@Bits`, `@Unsigned` ...), is JSON in the annotation style: `"format": "annotations"`, the
 classes and their fields with one property per annotation. It is described in
 [skills/icd-from-annotations/reference/annotations.md](../skills/icd-from-annotations/reference/annotations.md),
-and loads into the same model.
+and loads into the same model. The ICDs page can also write it from a GwMessenger sources jar (see the README).
 
 Both are loaded into the same internal model and checked by the same rules. A test checks that the
 example at the end of this page loads to exactly the same model as the Java sample ICD.

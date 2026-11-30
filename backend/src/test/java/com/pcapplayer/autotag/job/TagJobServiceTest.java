@@ -343,6 +343,54 @@ class TagJobServiceTest {
     }
 
     @Test
+    void onePerPortGivesEachMatchingPortItsOwnRecordAndTags() throws Exception {
+        String surfaceRule = test.catalog.tagRules().create(category.id(), new TagRule(null, "Surface traffic", List.of(RuleCondition.fields(2, 5,
+                new FieldPredicate("targets[*].kind", EOperator.EQ, List.of(RuleValue.enumName("SURFACE"))))))).id();
+        // port 5000: 12 AIR tracks; port 5001: 6 SURFACE tracks then 3 statuses
+        archive.put("ports/two.pcap", TaggingCaptures.twoPortCapture(dir, tracks(12, AIR, 1), concat(tracks(6, SURFACE, 2), statuses(3))), 1);
+        TagJobService jobs = service(500, 1);
+
+        TagJob job = await(jobs, jobs.create(new TagJobService.CreateRequest(category.id(), List.of(ruleId, surfaceRule), false,
+                ESourceKind.ARCHIVE_FOLDER, null, null, "ports", false, null, null, "tester", null, null, null, null, null, null, true)).id());
+
+        FileResult result = byName(job).get("two.pcap");
+        assertEquals(EFileStatus.MATCHED_SAVED, result.status());
+        assertEquals(List.of(RULE, "Surface traffic"), result.matchedRules());
+        assertEquals(2, result.recordIds().size());
+        Record air = test.repo.record(result.recordIds().get(0));
+        Record surface = test.repo.record(result.recordIds().get(1));
+        assertEquals("two [5000]", air.name());
+        assertEquals(List.of(TaggingCaptures.SERVER_PORT), air.ports());
+        assertEquals(List.of(tagId(RULE)), air.tagIds());
+        assertEquals("two [5001]", surface.name());
+        assertEquals(List.of(TaggingCaptures.SECOND_PORT), surface.ports());
+        assertEquals(List.of(tagId("Surface traffic")), surface.tagIds());
+        assertEquals(air.fileId(), surface.fileId(), "one stored file");
+        assertEquals(9, surface.stats().messageCount(), "the record plays only its own port: 6 tracks and 3 statuses");
+        assertEquals(12, air.stats().messageCount());
+    }
+
+    @Test
+    void onePerPortIsRefusedWithRelevantParts() {
+        TagJobService jobs = service(500, 1);
+        TagJobService.CreateRequest request = new TagJobService.CreateRequest(category.id(), List.of(ruleId), false,
+                ESourceKind.ARCHIVE_FOLDER, null, null, "x", false, null, null, "tester", null, null, null, true, null, null, true);
+
+        assertEquals("INVALID_PER_PORT", assertThrows(ApiException.class, () -> jobs.create(request)).code());
+    }
+
+    @Test
+    void onePerPortWithOnePortIsAnOrdinaryRecord() throws Exception {
+        archive.put("one/a.pcap", tcpCapture(dir, tracks(12, AIR, 1)), 1);
+        TagJobService jobs = service(500, 1);
+
+        TagJob job = await(jobs, jobs.create(new TagJobService.CreateRequest(category.id(), List.of(ruleId), false,
+                ESourceKind.ARCHIVE_FOLDER, null, null, "one", false, null, null, "tester", null, null, null, null, null, null, true)).id());
+
+        assertEquals("a", test.repo.record(byName(job).get("a.pcap").recordIds().get(0)).name());
+    }
+
+    @Test
     void cuttingByMatchesIsCheckedWhenTheJobIsCreated() {
         TagJobService jobs = service(500, 1);
         MatchRanges good = new MatchRanges(5, 30, 30);

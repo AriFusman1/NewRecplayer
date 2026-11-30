@@ -5,6 +5,60 @@ three sensors see it. Each sensor records its own pcap. The event "Rocket 24/11"
 so you can find them together and play them together, each to its own server, all starting at the same
 moment.
 
+## Sensors timeline
+
+**Events → Sensors timeline** shows what every sensor recorded in a time range, and makes an event from a window of it.
+It has two sources:
+
+- **Archive (server folders)**, the default when `archive-s3` is configured. The archive holds one folder per server
+  (names starting with `archive-s3.server-folder-prefix`, `paz-opr` by default: `paz-opr01/`, `paz-opr02/`, ...), and
+  any pcaps below it, each with several sensors on different ports. **A sensor is a server and a port**
+  (`paz-opr03:5001`). Every pcap of those folders whose time is in the range is read: its time comes from its file
+  name (`archive-s3.file-name-time-pattern`, see [auto-tagging](auto-tagging.md#time-in-file-names)), else S3
+  LastModified, and files from `events.archive-margin-minutes` before the range are included, since a file named by
+  its start can reach into the range. Each file is read once for its packets per port; the result is kept (in memory
+  and under `WORK_DIR/archive-summaries/`, per pod) by the object's key, size and LastModified. More files than
+  `auto-tag.max-files-per-run` is refused (`TIMELINE_TOO_MANY_FILES`): choose a shorter range. Nothing is added to the
+  catalog until an event is created.
+- **Catalog records**: a sensor is a category's port, from the catalog's recordings (their stored summaries).
+
+1. Choose the range with the time range picker (as in Grafana) and the timeline loads; **Show** loads it again. The
+   picker has quick ranges (last 5 minutes to 90 days, today, yesterday, this or the previous week or month), an
+   one calendar for the whole range (click the first day, then the last; typed times are kept, else 00:00:00 and
+   23:59:59), an absolute range whose bounds are a date and time or relative to now (`now-6h`, `now-2d`, `now/d` = start of today,
+   or its end in *To*; `now-1w/w` = the previous week), and the recently used ranges. **‹ ›** move the range back or
+   forward by its own length and the magnifier zooms out (twice as long). Every sensor gets a line of its packets,
+   grouped by server (archive) or category.
+   **Packets / Message types**: *Message types* decodes each sensor's data in the range with its ICD and draws a line
+   per message type under each sensor (each line scaled to itself, the count next to it).
+   - Catalog: each sensor's recordings, with their ICD (the record's own, else its category's); recordings without an
+     ICD are left out and counted. More stretches to decode than `events.max-records` is refused
+     (`TIMELINE_TOO_MANY_RECORDS`).
+   - Archive: each pcap is decoded per sensor with the ICD of the category remembered for it (choose one in *Packets*
+     when cutting an event); sensors without such a category are left out and counted. Each file is decoded once per
+     port and ICD and the counts per message type are kept in 100 ms slots (in memory and under
+     `WORK_DIR/archive-messages/`, per pod, keyed by the object's key, size and LastModified, the port and the ICD's
+     content), so zooming and other ranges read no file again.
+
+   **ICD** keeps the sensors of one ICD: catalog recordings with that ICD, or archive sensors whose remembered
+   category has it.
+2. Drag across the lines to choose a window. **Zoom into the window** draws it with finer bins; **Back** returns.
+3. Untick the sensors you do not want. From the archive, each ticked sensor needs a **category**, which sets how it
+   plays (connection mode and ICD): pick it once and it is **remembered** for that sensor (stored on the category as
+   `sensors`), shown next to the sensor and chosen already next time.
+4. Give a **name** (unique among events, ignoring case) and optionally a description, and **Create event**:
+   - Archive: each pcap of a ticked sensor's server with data in the window is stored once (a file already stored, same
+     SHA-256, is reused) and gives a record per ticked port, named "name · server [port]", cut to the window, playing
+     only that port.
+   - Catalog: each ticked sensor's records in the window (joined per file where they touch) become new records named
+     "name · category [port]" on the same stored files, with the source record's tags, IP filter and ICD.
+   - A part with no messages of the port in the window is left out. The event holds all the new records; open it in
+     the Player and **Play event** plays each sensor to its own target.
+
+API: `POST /api/archive-timeline {fromUs, toUs, bins}`, `POST /api/archive-timeline/messages {fromUs, toUs, bins, icdId}` (lines of `{server, port, sensor, categoryId, icdId, opcode, name, messages, counts}`), `POST /api/archive-timeline/cut {name, description, fromUs,
+toUs, sensors: [{server, port, categoryId}], createdBy}`, and for the catalog `POST /api/sensor-timeline {fromUs, toUs, bins, icdId}`, `POST /api/sensor-timeline/messages` (same body: lines of `{categoryId, port, icdId, opcode, name, messages, counts}`) and
+`POST /api/sensor-timeline/cut {..., sensors: [{categoryId, port}]}`. Bins default to 300, at most 2000.
+
 ## Building an event
 
 Open **Events** in the bottom bar.

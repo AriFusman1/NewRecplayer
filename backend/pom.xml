@@ -32,6 +32,8 @@
         <flyway.version>11.7.2</flyway.version>
         <!-- tests against a real PostgreSQL in Docker (skipped when Docker is not available) -->
         <testcontainers.version>1.20.4</testcontainers.version>
+        <!-- the ICD converter (tools/icd-converter, compiled in: see maven-compiler-plugin below) reads .java sources -->
+        <javaparser.version>3.26.2</javaparser.version>
 
         <junit.version>5.11.4</junit.version>
 
@@ -80,6 +82,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- converting GwMessenger sources into ICDs from the GUI (the converter's own parser) -->
+        <dependency>
+            <groupId>com.github.javaparser</groupId>
+            <artifactId>javaparser-core</artifactId>
+            <version>${javaparser.version}</version>
+        </dependency>
         <!-- HTTP server, WebSocket, routing, static files -->
         <dependency>
             <groupId>io.vertx</groupId>
@@ -189,6 +197,18 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>${maven.compiler.plugin.version}</version>
+                <executions>
+                    <!-- one copy of the ICD converter: tools/icd-converter's sources are compiled into the backend too -->
+                    <execution>
+                        <id>default-compile</id>
+                        <configuration>
+                            <compileSourceRoots>
+                                <compileSourceRoot>${project.basedir}/src/main/java</compileSourceRoot>
+                                <compileSourceRoot>${project.basedir}/../tools/icd-converter/src/main/java</compileSourceRoot>
+                            </compileSourceRoots>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -10,6 +10,7 @@ import { formatBytes, formatDuration, formatMs, formatNumber, formatUs } from '.
 import { ModeBadge, Warnings } from '../common/Badges';
 import { MiniBars } from '../graphs/BarGraph';
 import { EditRecordDialog } from './EditRecordDialog';
+import { PortsPanel } from './PortsPanel';
 import { TrackTimelinePanel } from './TrackTimelinePanel';
 import { MessageCounts } from '../autotag/MessageCounts';
 import { Icon } from '../common/Icon';
@@ -36,6 +37,7 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
   const [dialog, setDialog] = useState<'play' | 'edit' | 'delete' | null>(null);
   const [showStats, setShowStats] = useState(false);
   const [showTracks, setShowTracks] = useState(false);
+  const [showPorts, setShowPorts] = useState(false);
   /** Set when every replay slot on the server is taken: Play is disabled and says why. */
   const full = useRoom().blockedFor(1);
   const category = categoryById.get(record.categoryId);
@@ -82,7 +84,12 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
         <Meta label={t('card.range')} value={<span className="mono ltr">{formatUs(record.startUs)}<br />{formatUs(record.endUs)}</span>} wide />
         <Meta label={t('card.duration')} value={<span className="ltr">{formatDuration(stats.durationUs)}</span>} />
         <Meta label={t('card.messages')} value={<>{formatNumber(stats.messageCount)} · {formatBytes(stats.bytes)}{stats.protocol === 'TCP' && <span className="muted"> · {t('card.connections', { n: stats.connections })}</span>}</>} />
-        <Meta label={t('card.ports')} value={<span className="mono">{record.ports.join(', ')}</span>} />
+        <Meta label={t('card.ports')} value={<>
+          <span className="mono">{record.ports.join(', ')}</span>
+          {record.ports.length > 1 && !onToggleSelect && <>{' '}
+            <button className="btn ghost sm" aria-expanded={showPorts} onClick={(e) => { e.stopPropagation(); setShowPorts(!showPorts); }}>
+              {showPorts ? t('ports.hide') : t('ports.show')}</button></>}
+        </>} />
         {trackCount !== undefined && <Meta label={t('card.tracks')} value={<>
           <span className="strong">{trackCount}</span>{' '}
           <button className="btn ghost sm" aria-expanded={showTracks} onClick={(e) => { e.stopPropagation(); setShowTracks(!showTracks); }}>
@@ -97,6 +104,7 @@ export const RecordCard = memo(function RecordCard({ record, onToggleSelect, sel
             : <span className="muted">{t('card.noIcd')}</span>} wide />
       </div>
       {showTracks && trackCount !== undefined && <TrackTimelinePanel recordId={record.id} />}
+      {showPorts && <PortsPanel record={record} mode={category.mode} />}
       {tags.length > 0 && (
         <div className="rc-tags" aria-label={t('upload.tags')}>
           <Icon name="tag" size={13} />

@@ -14,7 +14,7 @@ PCAP Player: upload a pcap/pcapng capture, cut a time range of one service's tra
 - `config/application.example.yml`: configuration template. `tools/gen_samples.py`: generates test
   captures with their expected replay output.
 - `tools/icd-converter/`: Java 17 + JavaParser; legacy annotated message classes → annotation-style ICD
-  JSON. `skills/icd-from-annotations/`: the same conversion as a language-model skill (SKILL.md,
+  JSON. The backend compiles its sources too (`maven-compiler-plugin` source root) for the ICDs page's converter. `skills/icd-from-annotations/`: the same conversion as a language-model skill (SKILL.md,
   examples shared with the converter and backend tests, `scripts/check_icd.py`).
 
 ## Build, test, run
@@ -65,6 +65,7 @@ Backend packages under `backend/src/main/java/com/pcapplayer/`:
 | `pcapProcessing/{capture,decode,flow,summary,extract,script,diagnostics}` | packet pipeline, in that order |
 | `icd/{model,annotations,loading,decode,analysis,timefix,profile,tree,versions}` | ICDs, message decoding, ICD detection, time fixing |
 | `autotag/{rules,archive,job}` | auto tagging: rules and their evaluation, the read-only archive S3, tagging jobs (also events' archive scans) |
+| `sensorTimeline` | the Events page's sensors timeline over the archive's server folders (packets, message types, cutting an event) |
 | `recordManagement/{service,model,repository}` | catalog business rules (records, ICDs, events), stored data, `CatalogRepository` |
 | `uploadHandling` | `UploadService` |
 | `playback`, `playback/model`, `playback/transport` | replay engine, its exchange types, sockets |

@@ -188,7 +188,7 @@ public class IcdService {
 
         return catalog.mutate(() -> {
             Category old = catalog.requireCategory(categoryId);
-            Category category = new Category(old.id(), old.name(), old.mode(), old.createdAtMs(), id);
+            Category category = new Category(old.id(), old.name(), old.mode(), old.createdAtMs(), id, old.sensors());
             writeToStorage(() -> catalog.repo.putCategory(category));
             return category;
         });

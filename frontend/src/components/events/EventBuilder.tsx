@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { EventSearchResult, EventSearchRow, TagJob } from '../../api/types';
@@ -7,12 +7,13 @@ import { useCatalog } from '../../state/catalog';
 import { useAction } from '../../state/feedback';
 import { useNickname } from '../../state/nickname';
 import { toggleIn } from '../../util/list';
-import { formatNumber, formatUs, parseBoundUs, readDateTime } from '../../util/time';
+import { formatNumber, formatUs } from '../../util/time';
+import { absoluteRange, EMPTY_RANGE, resolveRange, type TimeRange } from '../../util/timeRange';
 import { ArchiveBrowser } from '../autotag/ArchiveBrowser';
 import { FileNameTimeField } from '../autotag/FileNameTimeField';
 import { MessageCounts } from '../autotag/MessageCounts';
-import { DateTimeField } from '../common/DateTimeField';
 import { Icon } from '../common/Icon';
+import { TimeRangePicker } from '../common/TimeRangePicker';
 import { CategorySelect } from '../records/CategorySelect';
 
 const POLL_MS = 2000;
@@ -48,8 +49,7 @@ export function EventBuilder({ archiveConfigured, onSaved, preset, defaultPatter
   const { run, busy } = useAction();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [range, setRange] = useState<TimeRange>(EMPTY_RANGE);
   const [result, setResult] = useState<EventSearchResult | null>(null);
   const [ticked, setTicked] = useState<string[]>([]);
   /** Records whose detected ICD will be saved on them. */
@@ -65,9 +65,11 @@ export function EventBuilder({ archiveConfigured, onSaved, preset, defaultPatter
   const runRef = useRef(run);
   runRef.current = run;
 
-  const fromUs = from ? parseBoundUs(from, false) : null;
-  const toUs = to ? parseBoundUs(to, true) : null;
-  const rangeOk = fromUs !== null && toUs !== null && fromUs <= toUs;
+  // relative bounds ("now-6h") are resolved when the range is picked
+  const resolved = useMemo(() => resolveRange(range), [range]);
+  const rangeOk = resolved !== null;
+  const fromUs = resolved?.fromUs ?? null;
+  const toUs = resolved?.toUs ?? null;
   const scanning = scan !== null && (scan.status === 'PENDING' || scan.status === 'RUNNING');
   const categoryName = (id: string) => catalog.categories.find((category) => category.id === id)?.name ?? '';
 
@@ -84,17 +86,22 @@ export function EventBuilder({ archiveConfigured, onSaved, preset, defaultPatter
   // a suggestion fills the range (to the second) and the name, and ticks its records
   useEffect(() => {
     if (!preset) return;
-    const fromText = formatUs(preset.fromUs);
-    const toText = formatUs(preset.toUs);
-    setFrom(fromText);
-    setTo(toText);
-    setName((current) => current.trim() ? current : t('sug.defaultName', { time: fromText }));
-    void runRef.current(() => search(parseBoundUs(fromText, false)!, parseBoundUs(toText, true)!, preset.recordIds));
+    const presetRange = absoluteRange(preset.fromUs, preset.toUs);
+    const presetUs = resolveRange(presetRange)!;
+    setRange(presetRange);
+    setName((current) => current.trim() ? current : t('sug.defaultName', { time: presetRange.from }));
+    void runRef.current(() => search(presetUs.fromUs, presetUs.toUs, preset.recordIds));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset?.key]);
-  const find = () => {
-    if (!rangeOk) return;
-    void run(() => search(fromUs!, toUs!));
+  const find = (next: TimeRange = range) => {
+    const chosen = resolveRange(next);
+    if (!chosen) return;
+    void run(() => search(chosen.fromUs, chosen.toUs));
+  };
+  /** Picking a range finds its records at once, as a Grafana range refreshes its panels. */
+  const pickRange = (next: TimeRange) => {
+    setRange(next);
+    find(next);
   };
 
   const startScan = () => {
@@ -145,12 +152,8 @@ export function EventBuilder({ archiveConfigured, onSaved, preset, defaultPatter
       <div className="col form-panel">
         <span className="section-title">{t('ev.range')}</span>
         <div className="row wrap">
-          <DateTimeField value={from} invalid={!!from && fromUs === null} placeholder={t('player.from')} onChange={setFrom}
-            dayTime="start" maxDay={readDateTime(to)} />
-          <span className="muted" aria-hidden="true">–</span>
-          <DateTimeField value={to} invalid={!!to && (toUs === null || (fromUs !== null && toUs < fromUs))} placeholder={t('player.to')}
-            onChange={setTo} dayTime="end" minDay={readDateTime(from)} />
-          <button className="btn primary" disabled={!rangeOk || busy} onClick={find}><Icon name="search" size={14} />{t('ev.find')}</button>
+          <TimeRangePicker value={range} onChange={pickRange} placeholder={t('tr.choose')} disabled={busy} />
+          <button className="btn primary" disabled={!rangeOk || busy} onClick={() => find()}><Icon name="search" size={14} />{t('ev.find')}</button>
         </div>
         <span className="hint small muted">{t('ev.rangeHint')}</span>
       </div>
