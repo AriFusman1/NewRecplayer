@@ -194,6 +194,11 @@ function RangeCalendar({ from, to, onChange }: { from: string; to: string; onCha
   const start = fromParts ?? todayParts();
   const [month, setMonth] = useState(new Date(start.year, start.month - 1, 1));
 
+  // typing a From date in another month turns the calendar to it
+  useEffect(() => {
+    if (fromParts) setMonth(new Date(fromParts.year, fromParts.month - 1, 1));
+  }, [fromParts?.year, fromParts?.month]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const startDate = fromParts ? toDate(fromParts) : undefined;
   let selected: DateRange | undefined;
 
