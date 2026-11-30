@@ -19,6 +19,9 @@ import java.util.function.Consumer;
  * <p>
  * With a {@link TimeFixer}, each packet's bytes pass through it right before they are sent, so time
  * fields get the real send time. Without one, the recorded bytes are sent as they are.
+ * <p>
+ * A speed above 1 plays faster: a step recorded at offset {@code t} is sent at {@code zero + t / speed}. The
+ * order and the relative spacing stay the same; positions and seeks are always in recorded time.
  */
 public final class ItemPlayer {
 
@@ -61,6 +64,12 @@ public final class ItemPlayer {
      */
     static void play(ReplayScript script, Transport transport, Control control, ItemProgress progress,
                      Consumer<EItemState> state, Log log, TimeFixer timeFixer, boolean alreadyOpen, long startAtNanos) {
+        play(script, transport, control, progress, state, log, timeFixer, alreadyOpen, startAtNanos, 1);
+    }
+
+    /** @param speed recorded time played per real time: 1 = as recorded, 2 = twice as fast */
+    static void play(ReplayScript script, Transport transport, Control control, ItemProgress progress,
+                     Consumer<EItemState> state, Log log, TimeFixer timeFixer, boolean alreadyOpen, long startAtNanos, double speed) {
         if (!alreadyOpen) {
             state.accept(transport.waitsForPeer() ? EItemState.WAITING_FOR_CONNECTION : EItemState.CONNECTING);
             transport.open(control);
@@ -79,16 +88,16 @@ public final class ItemPlayer {
         while (true) {
             if (i >= steps.size()) {
                 // Run to the end of the selected range so the timeline (and a following playlist sleep) is faithful.
-                if (PreciseClock.sleepUntilOrSeek(zeroNanos + script.durationNanos(), control)) return;
+                if (PreciseClock.sleepUntilOrSeek(zeroNanos + wall(script.durationNanos(), speed), control)) return;
             } else {
                 ScriptStep step = steps.get(i);
 
                 // a group's first message leaves at its shared start instant: spin for it even past the spin limit
                 boolean groupStart = i == 0 && startAtNanos > 0;
-                long due = zeroNanos + step.offsetNanos();
+                long due = zeroNanos + wall(step.offsetNanos(), speed);
 
                 if (groupStart ? PreciseClock.sleepUntilOrSeekAlwaysSpin(due, control) : PreciseClock.sleepUntilOrSeek(due, control)) {
-                    zeroNanos = run(i, step, zeroNanos, transport, control, progress, state, log, timeFixer);
+                    zeroNanos = run(i, step, zeroNanos, transport, control, progress, state, log, timeFixer, speed);
                     i++;
                     control.checkAlive();
                     continue;
@@ -109,7 +118,7 @@ public final class ItemPlayer {
             }
             i = next;
             if (timeFixer != null) timeFixer.seekTo(next);
-            zeroNanos = System.nanoTime() - target;
+            zeroNanos = System.nanoTime() - wall(target, speed);
             progress.seek(zeroNanos, messages, bytes);
             state.accept(EItemState.PLAYING); // republish so viewers see the jump at once
         }
@@ -117,7 +126,7 @@ public final class ItemPlayer {
 
     /** Executes one step that is due. @return time zero, which a reconnect wait can move */
     private static long run(int index, ScriptStep step, long zeroNanos, Transport transport, Control control,
-                            ItemProgress progress, Consumer<EItemState> state, Log log, TimeFixer timeFixer) {
+                            ItemProgress progress, Consumer<EItemState> state, Log log, TimeFixer timeFixer, double speed) {
         if (step instanceof ScriptStep.Send send) {
             byte[] data = timeFixer == null ? send.data() : timeFixer.bytesToSend(index, send.data());
             // a keep-trying TCP transport without a connection does not deliver it
@@ -134,16 +143,21 @@ public final class ItemPlayer {
                 progress.freeze(reconnect.connectOffsetNanos());
                 state.accept(EItemState.WAITING_FOR_CONNECTION);
                 transport.reopen(control);
-                zeroNanos = System.nanoTime() - reconnect.connectOffsetNanos();
+                zeroNanos = System.nanoTime() - wall(reconnect.connectOffsetNanos(), speed);
                 progress.start(zeroNanos);
                 state.accept(EItemState.PLAYING);
             } else {
                 // not seekable: the connection is closed until this reopen
-                PreciseClock.sleepUntil(zeroNanos + reconnect.connectOffsetNanos(), control);
+                PreciseClock.sleepUntil(zeroNanos + wall(reconnect.connectOffsetNanos(), speed), control);
                 transport.reopen(control);
             }
             if (transport.isConnected()) log.log("info", "LOG_CONNECTED", Map.of());
         }
         return zeroNanos;
+    }
+
+    /** Real nanoseconds for {@code recordedNanos} of recorded time at this speed. */
+    static long wall(long recordedNanos, double speed) {
+        return speed == 1 ? recordedNanos : (long) (recordedNanos / speed);
     }
 }

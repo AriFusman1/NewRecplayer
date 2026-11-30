@@ -15,6 +15,21 @@ storage:
   type: s3
   filesystem-root: /tmp/pcap-player/store
 
+# Optional PostgreSQL catalog. Set a URL to keep the catalog there instead of JSON objects in the
+# blob store: required to run several pods. On the first start with an empty database the existing
+# catalog is copied in. The captures stay in the blob store either way.
+database:
+  url: ""                     # e.g. jdbc:postgresql://db:5432/pcapplayer
+  username: ""
+  password: ""
+  pool-size: 10
+
+# Several pods (needs database.url). Pods find each other through the database; each one tells the
+# others where to reach it. On OpenShift, pass the pod's IP with the downward API (env POD_IP).
+cluster:
+  pod-id: ""               # empty = host name and port
+  advertise-address: ""    # empty = env POD_IP, else this host's address
+
 s3:
   # Empty endpoint = AWS. For MinIO / S3-compatible servers set e.g. http://minio:9000
   endpoint: ""
@@ -60,3 +75,39 @@ history:
 
 histogram:
   max-bins: 120
+
+# The organization's archive of recordings, used as a source for auto-tagging. A different S3 from
+# s3: above. READ-ONLY: nothing is ever written to it or deleted from it. Empty bucket = not used.
+archive-s3:
+  endpoint: ""
+  region: us-east-1
+  bucket: ""
+  # Empty keys = AWS default credential chain
+  access-key: ""
+  secret-key: ""
+  path-style: false
+  # the archive browser starts here and cannot go above it, e.g. "recordings/"
+  root-prefix: ""
+  # how capture times are written in file names, e.g. "yyyy-MM-dd_HH-mm-ss" for radar_2026-11-03_14-05-00.pcap;
+  # empty = files are timed by S3 LastModified. A run can give its own pattern.
+  file-name-time-pattern: ""
+  # the time zone of those times
+  file-name-time-zone: "Asia/Jerusalem"
+  # the sensors timeline reads the folders under the root whose names start with this, one per server
+  # (e.g. paz-opr01/, paz-opr02/); every pcap below them, each with its sensors on different ports
+  server-folder-prefix: "paz-opr"
+
+events:
+  # an event search checks at most this many records that overlap its time range
+  max-records: 200
+  # archive files are pre-selected by their S3 LastModified within the range widened by this much
+  archive-margin-minutes: 60
+auto-tag:
+  # a run over more files than this is refused before it starts (about 10 MB per pcap: 5 GB)
+  max-files-per-run: 500
+  # files processed in parallel within one job (each holds one decompressed file on disk)
+  workers: 4
+  # jobs running at once; others wait in a queue
+  max-concurrent-jobs: 1
+  # two floats are "equal" in a rule when they differ by at most this much
+  float-tolerance: 0.000001

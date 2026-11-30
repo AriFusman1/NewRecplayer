@@ -1,0 +1,30 @@
+# A local PostgreSQL for the catalog: lets several app instances (pods) share one catalog.
+#
+#   docker compose -f docker-compose.minio.yml up -d        (the captures: S3)
+#   docker compose -f docker-compose.postgres.yml up -d     (the catalog)
+#   then run the app with   CONFIG_FILE=config/application.cluster.yml   (see that file); start a second
+#   instance with another SERVER_PORT to try several pods.
+#
+# - PostgreSQL on localhost:5432, database "pcapplayer", user and password "pcapplayer" (local testing only).
+# - The data stays in the "postgres-data" volume. Start over:  docker compose -f docker-compose.postgres.yml down -v
+#   (the next start copies the catalog from the bucket again).
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: pcapplayer
+      POSTGRES_USER: pcapplayer
+      POSTGRES_PASSWORD: pcapplayer
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pcapplayer", "-d", "pcapplayer"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

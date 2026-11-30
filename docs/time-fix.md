@@ -6,21 +6,23 @@ is actually sent, and the gaps between its time fields stay as recorded.
 
 It needs:
 
-1. an ICD for the record's category (see [icd-json-format.md](icd-json-format.md)), and
-2. a time-fix profile for that category: for each message type, one **base** field and the **fields
-   to fix**, each with its **time kind**.
+1. an ICD for the record: its own ICD, else its category's (see [icd-json-format.md](icd-json-format.md)), and
+2. a time-fix profile for that ICD: for each message type, one **base** field and the **fields to fix**,
+   each with its **time kind**. Every record of that ICD, in any category, uses it.
 
-Categories without an ICD or profile, and message types the profile does not list, are sent exactly as
-recorded.
+Records without an ICD, ICDs without a profile, and message types the profile does not list, are sent exactly
+as recorded.
 
 ## Setting it up
 
-1. Write the ICD in JSON ([icd-json-format.md](icd-json-format.md)) and upload it on
-   **Categories & Tags → ICDs**. Or, for an ICD in Java, add its classes under
+1. Write the ICD in JSON ([icd-json-format.md](icd-json-format.md)) and upload it on the
+   **ICDs** page. Or, for an ICD in Java, add its classes under
    `backend/src/main/java/com/pcapplayer/icd/versions/<version>/` and list the holder class in
    `BuiltInIcds`.
-2. Choose the ICD in the category's dropdown. A category uses one ICD; several categories can share one.
-3. Open the category's **Time fix** page (the clock button). Each message type of the ICD is listed;
+2. Choose the ICD in the category's dropdown (a category uses one ICD; several can share one), or give records
+   their own ICD.
+3. Open the ICD's **Time fix** page (**ICDs → Time fix**, or the clock button next to a category, which opens
+   its ICD's page). Each message type of the ICD is listed;
    open one to see its fields: the header first, then the body, with structs, bit fields and arrays
    expanded. Number fields have:
    - **Base** (radio, one per message): the reference time. It gets the send time. It cannot be inside
@@ -32,8 +34,11 @@ recorded.
 4. Save. Errors (fields without a base, a field that is not a number, …) prevent saving. Warnings
    (a type too small for the kind, FLOAT32 precision) are shown but allowed.
 
-The profile belongs to the category's current ICD. If the category gets another ICD, the old profile
-is kept but not used until it is saved again for the new ICD.
+The profile belongs to the ICD. If the ICD is replaced by an upload with the same id, the page checks the
+profile against it again and lists any field that no longer exists. Deleting the ICD deletes its profile.
+
+Profiles used to belong to categories. At start-up each one moves to its ICD; when several categories had
+profiles for the same ICD, the most recently saved one moves and the others stay unused (logged).
 
 ## Time kinds
 

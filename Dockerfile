@@ -38,7 +38,9 @@ RUN npm run build
 FROM ${REGISTRY}${MAVEN_IMAGE} AS backend
 ARG MAVEN_MIRROR_URL=
 ARG RUN_TESTS=false
-WORKDIR /build
+# Laid out like the repository: the backend also compiles ../tools/icd-converter/src/main/java (the ICDs page's
+# converter), and its tests read ../skills/icd-from-annotations/examples.
+WORKDIR /build/backend
 
 RUN if [ -n "$MAVEN_MIRROR_URL" ]; then \
       mkdir -p /root/.m2 \
@@ -54,6 +56,8 @@ RUN if [ "$RUN_TESTS" = "true" ]; then \
 COPY backend/pom.xml ./
 RUN mvn -B -q dependency:go-offline
 
+COPY tools/icd-converter/src/main/java /build/tools/icd-converter/src/main/java
+COPY skills/icd-from-annotations/examples /build/skills/icd-from-annotations/examples
 COPY backend/src ./src
 COPY --from=frontend /build/dist ./src/main/resources/webroot
 RUN if [ "$RUN_TESTS" = "true" ]; then mvn -B -q package; else mvn -B -q package -DskipTests; fi
@@ -80,7 +84,7 @@ RUN mkdir -p /app /tmp/pcap-player/store \
  && chmod -R g=u /app /tmp/pcap-player
 
 WORKDIR /app
-COPY --from=backend --chown=1001:0 /build/target/pcap-player.jar /app/pcap-player.jar
+COPY --from=backend --chown=1001:0 /build/backend/target/pcap-player.jar /app/pcap-player.jar
 
 # Your configuration (S3 address and secrets) is read from /app/config/application.yml: mount it
 # there (a Kubernetes/OpenShift Secret works); it is never copied into the image.

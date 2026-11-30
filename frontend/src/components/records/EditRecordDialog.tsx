@@ -4,6 +4,7 @@ import type { CaptureSummary, PcapRecord } from '../../api/types';
 import { useI18n } from '../../i18n';
 import { useCatalog } from '../../state/catalog';
 import { useAction, useFeedback } from '../../state/feedback';
+import { useIcds } from '../../state/icds';
 import { Modal } from '../common/Modal';
 import { TimeField } from '../common/TimeField';
 import { RangeGraph, sumSeries } from '../graphs/RangeGraph';
@@ -12,13 +13,14 @@ import { CategorySelect } from './CategorySelect';
 import { TagInput } from './TagInput';
 
 /**
- * Name, description, times, category and tags. The times are a cut of the whole recording, chosen
+ * Name, description, times, category, tags and the record's own ICD. The times are a cut of the whole recording, chosen
  * on the same packets-over-time graph as when uploading (drag, or the arrows under it) or typed.
  * The category can only change to one with the same connection mode; times are re-validated by the server.
  */
 export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onClose: () => void }) {
   const { t } = useI18n();
-  const { recordById, fileById, loaded, modeOf } = useCatalog();
+  const { recordById, fileById, categoryById, loaded, modeOf } = useCatalog();
+  const { icds } = useIcds();
   const file = fileById.get(record.fileId);
   const { toast } = useFeedback();
   const { run, busy } = useAction();
@@ -34,6 +36,13 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
   const [summary, setSummary] = useState<CaptureSummary | null>(null);
   const [categoryId, setCategoryId] = useState(record.categoryId);
   const [tagIds, setTagIds] = useState(record.tagIds);
+  /** '' = the category's ICD. */
+  const [icdId, setIcdId] = useState(record.icdId ?? '');
+  const categoryIcd = categoryById.get(categoryId)?.icdId ?? null;
+  const [busiestMinutes, setBusiestMinutes] = useState('5');
+  // the saved record's ICD has a track field: its busiest window can be found
+  const savedIcd = icds.find((icd) => icd.id === (record.icdId ?? categoryById.get(record.categoryId)?.icdId));
+  const countsTracks = !!savedIcd && savedIcd.settings.trackOpcode !== null && savedIcd.settings.trackIdPath !== null;
   const valid = name.trim() && categoryId && startUs !== null && endUs !== null;
   // another user deleted the record (or its category, which deletes the record)
   const gone = loaded && !recordById.has(record.id);
@@ -76,10 +85,21 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
     if (valueUs !== null) setFieldEndUs(valueUs);
   };
 
+  /** Cuts the range to the busiest window of the saved record (the most distinct tracks). */
+  const cutToBusiest = async () => {
+    const minutes = Number(busiestMinutes);
+    if (!(minutes > 0)) return;
+    await run(async () => {
+      const found = await api.busiestWindow(record.id, minutes);
+      setRangeFromGraph(found.startUs, found.endUs);
+      toast('info', t('tl.cut', { n: found.tracks, total: found.totalTracks }));
+    });
+  };
+
   const save = async () => {
     if (!valid) return;
     const saved = await run(() => api.updateRecord(record.id,
-      { name: name.trim(), description, startUs: startUs!, endUs: endUs!, categoryId, tagIds }),
+      { name: name.trim(), description, startUs: startUs!, endUs: endUs!, categoryId, tagIds, icdId }),
     t('upload.saved', { name: name.trim() }));
     if (saved) onClose();
   };
@@ -110,7 +130,23 @@ export function EditRecordDialog({ record, onClose }: { record: PcapRecord; onCl
         <TimeField label={t('upload.start')} valueUs={fieldStartUs} onChange={setStart} boundsUs={file} />
         <TimeField label={t('upload.end')} valueUs={fieldEndUs} isEnd onChange={setEnd} boundsUs={file} />
       </div>
+      {countsTracks && (
+        <div className="row wrap" style={{ gap: 8 }}>
+          <label className="small">{t('tl.cutLabel')} <input className="input" type="number" min={0.1} step={0.5} style={{ width: 80 }}
+            value={busiestMinutes} onChange={(e) => setBusiestMinutes(e.target.value)} /></label>
+          <button className="btn sm" disabled={busy || !(Number(busiestMinutes) > 0)} onClick={() => void cutToBusiest()}>{t('tl.cutButton')}</button>
+          <span className="hint small muted">{t('tl.cutHint')}</span>
+        </div>
+      )}
       <TagInput selected={tagIds} onChange={setTagIds} />
+      <div className="field">
+        <label>{t('edit.icd')}</label>
+        <select className="select" value={icdId} onChange={(e) => setIcdId(e.target.value)}>
+          <option value="">{categoryIcd ? t('edit.icdOfCategory', { id: categoryIcd }) : t('edit.icdNone')}</option>
+          {icds.map((icd) => <option key={icd.id} value={icd.id}>{icd.name} ({icd.id})</option>)}
+        </select>
+        <span className="hint small muted">{t('edit.icdHint')}</span>
+      </div>
     </Modal>
   );
 }

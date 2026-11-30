@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { DayPicker } from 'react-day-picker';
 import { enUS, he } from 'react-day-picker/locale';
 import 'react-day-picker/style.css';
 import { useI18n } from '../../i18n';
-import { compareDays, readDateTime, todayParts, writeDateTime, type DateTimeParts } from '../../util/time';
+import { readTime, typeDigit } from '../../util/clockInput';
+import { clockParts, compareDays, readDateTime, todayParts, writeDateTime, type DateTimeParts } from '../../util/time';
 import { Icon } from './Icon';
+import { usePopupPosition } from './usePopupPosition';
 
 type Time = NonNullable<DateTimeParts['time']>;
 
@@ -74,38 +76,6 @@ export function DateTimeField({ value, onChange, placeholder, invalid, requireTi
         document.body)}
     </div>
   );
-}
-
-const GAP = 6;
-const MARGIN = 8;
-
-/**
- * Where the popup goes: fixed under the field (above it when there is no room below), aligned to
- * the field's start edge and kept on screen. Fixed, so a scrolling dialog does not clip it.
- */
-function usePopupPosition(anchor: RefObject<HTMLElement>, popup: RefObject<HTMLElement>, dir: 'ltr' | 'rtl') {
-  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' });
-
-  useLayoutEffect(() => {
-    const place = () => {
-      const field = anchor.current?.getBoundingClientRect();
-      const box = popup.current?.getBoundingClientRect();
-      if (!field || !box) return;
-      const below = window.innerHeight - field.bottom - GAP - MARGIN >= box.height;
-      const top = below ? field.bottom + GAP : Math.max(MARGIN, field.top - GAP - box.height);
-      const start = dir === 'rtl' ? field.right - box.width : field.left;
-      const left = Math.min(Math.max(MARGIN, start), window.innerWidth - box.width - MARGIN);
-      setStyle({ top, left });
-    };
-    place();
-    window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
-    return () => {
-      window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
-    };
-  }, [anchor, popup, dir]);
-  return style;
 }
 
 /** The day closest to `day` inside [minDay, maxDay]. */
@@ -177,43 +147,145 @@ const UNITS = [
   { key: 'second', max: 59, label: 'dtp.seconds' },
 ] as const;
 
+/** The clock button's quick times; "now" is the current Israel time. */
+const QUICK_TIMES: (Time | 'now')[] = ['now', { hour: 0, minute: 0, second: 0 }, { hour: 6, minute: 0, second: 0 },
+  { hour: 8, minute: 0, second: 0 }, { hour: 12, minute: 0, second: 0 }, { hour: 18, minute: 0, second: 0 }, END_OF_DAY];
+
+type UnitKey = typeof UNITS[number]['key'];
+
+function nowTime(): Time {
+  const [hour, minute, second] = clockParts(Date.now() * 1000).map(Number);
+  return { hour, minute, second };
+}
+
 /**
- * HH : MM : SS, each with up/down buttons (wrapping around) and typing; always left-to-right.
- * With no time yet it shows "--" and the first change starts from `base`.
+ * HH : MM : SS, always left-to-right. Typing replaces a box and moves to the next one after two digits (or ":");
+ * arrows, the up/down buttons and the mouse wheel step a box (wrapping around); pasting "14:30:00" fills all three.
+ * The clock button shows quick times (now, round hours, end of day). With no time yet the boxes show "--" and the
+ * first step starts from `base`.
  */
 function Clock({ time, base, onChange }: { time: Time | null; base: Time; onChange: (time: Time) => void }) {
   const { t } = useI18n();
+  const [quick, setQuick] = useState(false);
+  const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const units = useRef<HTMLDivElement>(null);
+  /** The digits typed into the focused box since it got focus. */
+  const buffer = useRef('');
   const current = time ?? base;
   const pad = (value: number) => String(value).padStart(2, '0');
 
-  const step = (key: typeof UNITS[number]['key'], max: number, delta: number) =>
+  const step = (key: UnitKey, max: number, delta: number) =>
     onChange(time ? { ...time, [key]: (time[key] + delta + max + 1) % (max + 1) } : base);
 
-  const type = (key: typeof UNITS[number]['key'], max: number, text: string) => {
-    const typed = Number(text.replace(/\D/g, '').slice(-2));
-    if (text.trim() !== '' && typed <= max) onChange({ ...current, [key]: typed });
+  const focusUnit = (index: number) => inputs.current[Math.max(0, Math.min(UNITS.length - 1, index))]?.focus();
+
+  // the wheel steps the box under the pointer; a native listener, since React's wheel listener cannot stop the page scrolling
+  const stepRef = useRef(step);
+  stepRef.current = step;
+
+  useEffect(() => {
+    const element = units.current;
+    if (!element) return;
+    const wheel = (e: WheelEvent) => {
+      const index = inputs.current.findIndex((input) => input?.parentElement?.contains(e.target as Node));
+      if (index < 0 || e.deltaY === 0) return;
+      e.preventDefault();
+      stepRef.current(UNITS[index].key, UNITS[index].max, e.deltaY < 0 ? 1 : -1);
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
+
+  /**
+   * Typed text (keyboard, IME, on-screen keyboard: all fire beforeinput). Digits fill the box and move on; ":" moves on.
+   * Several characters at once are handled one by one, carrying over into the next boxes.
+   */
+  const typeText = (index: number, text: string) => {
+    let unit = index;
+    let time = current;
+
+    for (const character of text) {
+      if (/\d/.test(character)) {
+        const typed = typeDigit(buffer.current, Number(character), UNITS[unit].max);
+        buffer.current = typed.buffer;
+        time = { ...time, [UNITS[unit].key]: typed.value };
+        if (typed.advance && unit < UNITS.length - 1) {
+          unit++;
+          buffer.current = '';
+        }
+      } else if ((character === ':' || character === '.' || character === ' ') && unit < UNITS.length - 1) {
+        unit++;
+        buffer.current = '';
+      }
+    }
+    onChange(time);
+    if (unit !== index) {
+      const carried = buffer.current; // focusing clears it; keep a digit already typed into the new box
+      focusUnit(unit);
+      buffer.current = carried;
+    }
+  };
+
+  const keyDown = (index: number, e: KeyboardEvent<HTMLInputElement>) => {
+    const { key, max } = UNITS[index];
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      step(key, max, e.key === 'ArrowUp' ? 1 : -1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      focusUnit(index + (e.key === 'ArrowRight' ? 1 : -1));
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      buffer.current = '';
+      onChange({ ...current, [key]: 0 });
+      if (e.key === 'Backspace' && time && time[key] === 0) focusUnit(index - 1);
+    }
+  };
+
+  const pickQuick = (choice: Time | 'now') => {
+    onChange(choice === 'now' ? nowTime() : choice);
+    setQuick(false);
   };
 
   return (
-    <div className={`dtf-clock${time ? '' : ' unset'}`} dir="ltr">
-      <Icon name="clock" size={15} />
-      {UNITS.map(({ key, max, label }, i) => (
-        <div key={key} className="dtf-unit-wrap">
-          {i > 0 && <span className="dtf-colon">:</span>}
-          <div className="dtf-unit">
-            <button type="button" aria-label={`${t(label)} +1`} onClick={() => step(key, max, 1)}><Icon name="chevronUp" size={14} /></button>
-            <input value={time ? pad(current[key]) : '--'} inputMode="numeric" aria-label={t(label)}
-              onFocus={(e) => e.target.select()} onChange={(e) => type(key, max, e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    <div className="dtf-clock-wrap">
+      <div className={`dtf-clock${time ? '' : ' unset'}`} dir="ltr" ref={units}>
+        <button type="button" className={`dtf-quick-toggle${quick ? ' open' : ''}`} title={t('dtp.quick')} aria-label={t('dtp.quick')}
+          aria-expanded={quick} onClick={() => setQuick(!quick)}><Icon name="clock" size={15} /></button>
+        {UNITS.map(({ key, max, label }, i) => (
+          <div key={key} className="dtf-unit-wrap">
+            {i > 0 && <span className="dtf-colon">:</span>}
+            <div className="dtf-unit">
+              <button type="button" tabIndex={-1} aria-label={`${t(label)} +1`} onClick={() => step(key, max, 1)}><Icon name="chevronUp" size={14} /></button>
+              <input ref={(input) => { inputs.current[i] = input; }} value={time ? pad(current[key]) : '--'} inputMode="numeric"
+                aria-label={t(label)} onFocus={(e) => { buffer.current = ''; e.target.select(); }}
+                onMouseUp={(e) => e.preventDefault()} onChange={() => undefined} onKeyDown={(e) => keyDown(i, e)}
+                onBeforeInput={(e) => {
                   e.preventDefault();
-                  step(key, max, e.key === 'ArrowUp' ? 1 : -1);
-                }
-              }} />
-            <button type="button" aria-label={`${t(label)} −1`} onClick={() => step(key, max, -1)}><Icon name="chevronDown" size={14} /></button>
+                  typeText(i, (e.nativeEvent as InputEvent).data ?? '');
+                }}
+                onPaste={(e) => {
+                  const pasted = readTime(e.clipboardData.getData('text'));
+                  if (!pasted) return;
+                  e.preventDefault();
+                  onChange(pasted);
+                }} />
+              <button type="button" tabIndex={-1} aria-label={`${t(label)} −1`} onClick={() => step(key, max, -1)}><Icon name="chevronDown" size={14} /></button>
+            </div>
           </div>
+        ))}
+      </div>
+      {quick && (
+        <div className="dtf-quick" dir="ltr" role="group" aria-label={t('dtp.quick')}>
+          {QUICK_TIMES.map((choice) => (
+            <button key={choice === 'now' ? 'now' : `${choice.hour}:${choice.minute}`} type="button" className="btn ghost sm"
+              onClick={() => pickQuick(choice)}>
+              {choice === 'now' ? t('dtp.now') : `${pad(choice.hour)}:${pad(choice.minute)}${choice.second ? `:${pad(choice.second)}` : ''}`}
+            </button>
+          ))}
         </div>
-      ))}
+      )}
     </div>
   );
 }

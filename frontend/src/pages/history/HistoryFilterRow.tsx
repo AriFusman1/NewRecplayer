@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDebouncedCallback } from 'use-debounce';
 import type { HistoryEntry } from '../../api/types';
 import { AutocompleteInput } from '../../components/common/AutocompleteInput';
-import { DateTimeField } from '../../components/common/DateTimeField';
+import { TimeRangePicker } from '../../components/common/TimeRangePicker';
 import { Icon } from '../../components/common/Icon';
 import { Popover } from '../../components/common/Popover';
 import { useI18n } from '../../i18n';
 import { toggleIn } from '../../util/list';
-import { formatMs, parseBoundUs, readDateTime } from '../../util/time';
+import { formatMs } from '../../util/time';
+import { resolveOpenRange, type TimeRange } from '../../util/timeRange';
 import {
   formatMessages, parseMessages, RESULTS, suggestions, type HistoryFilters, type HistoryResult, type PlaylistLabels, type TextField,
 } from '../../util/historyFilters';
@@ -47,11 +48,11 @@ export function HistoryFilterRow({ rows, filters, labels, onChange, anyActive, o
       {text('user', 'history.startedBy')}
       <th>
         <TimeRangeFilter fromMs={filters.startFrom} toMs={filters.startTo}
-          onFrom={(startFrom) => set({ startFrom })} onTo={(startTo) => set({ startTo })} />
+          onChange={(startFrom, startTo) => set({ startFrom, startTo })} />
       </th>
       <th>
         <TimeRangeFilter fromMs={filters.endFrom} toMs={filters.endTo}
-          onFrom={(endFrom) => set({ endFrom })} onTo={(endTo) => set({ endTo })} />
+          onChange={(endFrom, endTo) => set({ endFrom, endTo })} />
       </th>
       <th>
         <MessagesFilter min={filters.messagesMin} max={filters.messagesMax}
@@ -154,52 +155,22 @@ function ResultFilter({ chosen, onToggle, onClear }: {
 }
 
 /**
- * From / to for a time column, with the same date/time field (calendar + HH:MM:SS clock) as the
- * rest of the app. A day picked in "from" starts at 00:00:00 and in "to" ends at 23:59:59; each
- * field limits the other's calendar, and "to" before "from" turns both red.
+ * From / to for a time column: the app's time range picker (one calendar for both days, quick ranges, relative bounds
+ * resolved when picked), compact for the table header. Either bound may be empty (no limit).
  */
-function TimeRangeFilter({ fromMs, toMs, onFrom, onTo }: {
-  fromMs: number | null; toMs: number | null; onFrom: (ms: number | null) => void; onTo: (ms: number | null) => void;
+function TimeRangeFilter({ fromMs, toMs, onChange }: {
+  fromMs: number | null; toMs: number | null; onChange: (fromMs: number | null, toMs: number | null) => void;
 }) {
-  const { t } = useI18n();
-  const reversed = fromMs !== null && toMs !== null && fromMs > toMs;
+  const range = { from: fromMs === null ? '' : formatMs(fromMs), to: toMs === null ? '' : formatMs(toMs) };
+  const pick = (next: TimeRange) => {
+    const resolved = resolveOpenRange(next);
+    if (!resolved) return;
+    onChange(resolved.fromUs === null ? null : Math.floor(resolved.fromUs / 1000), resolved.toUs === null ? null : Math.floor(resolved.toUs / 1000));
+  };
   return (
     <div className="time-range-filter">
-      <BoundField valueMs={fromMs} isEnd={false} invalid={reversed} placeholder={t('historyFilter.from')} onCommit={onFrom}
-        maxDay={toMs === null ? null : readDateTime(formatMs(toMs))} />
-      <BoundField valueMs={toMs} isEnd invalid={reversed} placeholder={t('historyFilter.to')} onCommit={onTo}
-        minDay={fromMs === null ? null : readDateTime(formatMs(fromMs))} />
+      <TimeRangePicker value={range} onChange={pick} optional compact />
     </div>
-  );
-}
-
-/** A typed or picked bound (a date, or a date and time) as epoch ms; an end bound covers what it names. */
-function boundMs(text: string, isEnd: boolean): number | null {
-  const us = parseBoundUs(text, isEnd);
-  return us === null ? null : Math.floor(us / 1000);
-}
-
-/** One end of a time filter: keeps what is typed, and applies it once it is a valid date (empty = no limit). */
-function BoundField({ valueMs, isEnd, invalid, placeholder, minDay, maxDay, onCommit }: {
-  valueMs: number | null; isEnd: boolean; invalid: boolean; placeholder: string;
-  minDay?: ReturnType<typeof readDateTime>; maxDay?: ReturnType<typeof readDateTime>; onCommit: (ms: number | null) => void;
-}) {
-  const [text, setText] = useState(valueMs === null ? '' : formatMs(valueMs));
-
-  // the filter changed elsewhere (Clear all, removing its chip, the URL): show the new value
-  useEffect(() => {
-    if ((text.trim() ? boundMs(text, isEnd) : null) !== valueMs) setText(valueMs === null ? '' : formatMs(valueMs));
-  }, [valueMs]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const change = (typed: string) => {
-    setText(typed);
-    if (!typed.trim()) onCommit(null);
-    else if (boundMs(typed, isEnd) !== null) onCommit(boundMs(typed, isEnd));
-  };
-
-  return (
-    <DateTimeField value={text} onChange={change} placeholder={placeholder} dayTime={isEnd ? 'end' : 'start'}
-      invalid={invalid || (text.trim() !== '' && boundMs(text, isEnd) === null)} minDay={minDay} maxDay={maxDay} />
   );
 }
 

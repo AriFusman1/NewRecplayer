@@ -4,9 +4,10 @@ import java.util.List;
 import java.util.Map;
 
 /** Snapshot of a running session for the UI (Now Playing + live view). */
+/** @param speed recorded time played per real time: 1 = as recorded */
 public record SessionView(String id, boolean playlist, String startedBy, long startedAtMs, int version,
                           String state, int currentIndex, List<Item> items, Progress progress,
-                          long sleepRemainingMs, List<LogLine> log, Group group) {
+                          long sleepRemainingMs, List<LogLine> log, Group group, double speed) {
 
     /**
      * Set when the session was started with others ("Play together").

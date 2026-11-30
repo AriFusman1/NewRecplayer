@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
 import { MODES, type Category, type IcdSummary, type Mode, type Tag } from '../../api/types';
 import { ModeBadge } from '../../components/common/Badges';
 import { Icon } from '../../components/common/Icon';
 import { Confirm } from '../../components/common/Modal';
-import { IcdsCard } from '../../components/icd/IcdsCard';
 import { useI18n } from '../../i18n';
 import { useCatalog } from '../../state/catalog';
 import { useAction } from '../../state/feedback';
@@ -14,11 +13,11 @@ import { findByName } from '../../util/names';
 import { DeleteCategoryDialog } from './DeleteCategoryDialog';
 
 /**
- * Manage categories (name, fixed connection mode, ICD and its time fixing), global tags and ICDs.
+ * Manage categories (name, fixed connection mode, ICD and its time fixing) and global tags. ICDs have their own page.
  */
 export function CatalogPage() {
   const { t } = useI18n();
-  const { icds, reload } = useIcds();
+  const { icds } = useIcds();
   return (
     <div>
       <div className="page-head"><h1>{t('nav.catalog')}</h1></div>
@@ -26,7 +25,10 @@ export function CatalogPage() {
         <CategoriesCard icds={icds} />
         <div className="stack-lg">
           <TagsCard />
-          <IcdsCard icds={icds} reload={reload} />
+          <section className="card">
+            <div className="card-title"><h2>{t('icd.title')}</h2></div>
+            <p className="small muted">{t('cat.icdsMoved')} <Link to="/icds">{t('nav.icds')}</Link></p>
+          </section>
         </div>
       </div>
     </div>
@@ -92,7 +94,7 @@ function CategoryIcd({ category, icds }: { category: Category; icds: IcdSummary[
         {icds.map((icd) => <option key={icd.id} value={icd.id}>{icd.name}</option>)}
       </select>
       <button className="btn ghost icon sm" title={t('cat.timeFix')} disabled={!category.icdId}
-        onClick={() => navigate(`/catalog/categories/${category.id}/timefix`)}><Icon name="clock" /></button>
+        onClick={() => navigate(`/icds/${encodeURIComponent(category.icdId ?? '')}/timefix`)}><Icon name="clock" /></button>
     </>
   );
 }
@@ -174,16 +176,18 @@ function EditableRow({ name, prefix = '', extra, onRename, onDelete }: {
     if (await run(() => onRename(value.trim()))) setEditing(false);
   };
   return (
-    <div className="list-row">
+    <div className="list-row editable-row">
       {editing ? (
-        <input className="input grow" autoFocus value={value} onChange={(e) => setValue(e.target.value)}
+        <input className="input list-row-name" autoFocus value={value} onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') setEditing(false); }} onBlur={() => void save()} />
       ) : (
-        <span className="grow ellipsis strong"><bdi>{prefix}{name}</bdi></span>
+        <span className="list-row-name ellipsis strong" title={prefix + name}><bdi>{prefix}{name}</bdi></span>
       )}
-      {extra}
-      <button className="btn ghost icon sm" title={t('common.rename')} onClick={() => { setValue(name); setEditing(true); }}><Icon name="edit" /></button>
-      <button className="btn ghost icon sm" title={t('common.delete')} onClick={onDelete}><Icon name="trash" /></button>
+      <div className="list-row-actions">
+        {extra}
+        <button className="btn ghost icon sm" title={t('common.rename')} onClick={() => { setValue(name); setEditing(true); }}><Icon name="edit" /></button>
+        <button className="btn ghost icon sm" title={t('common.delete')} onClick={onDelete}><Icon name="trash" /></button>
+      </div>
     </div>
   );
 }

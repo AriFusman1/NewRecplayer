@@ -7,19 +7,17 @@ import { Icon } from '../../components/common/Icon';
 import { Confirm } from '../../components/common/Modal';
 import { MessageTimeFixCard } from '../../components/timefix/MessageTimeFixCard';
 import { useI18n } from '../../i18n';
-import { useCatalog } from '../../state/catalog';
 import { useAction } from '../../state/feedback';
 import { useIcds } from '../../state/icds';
 import { clearMessage, draftOf, messagesOf, sameDraft, setBase, setKind, toggleField, type Draft } from '../../util/timefix';
 
 /**
- * Time fixing for one category: its ICD as a tree, and per message type the base field and the
- * fields to fix, each with its time kind. Edits stay local until saved.
+ * Time fixing for one ICD (every record whose messages follow it): the ICD as a tree, and per message type the
+ * base field and the fields to fix, each with its time kind. Edits stay local until saved.
  */
 export function TimeFixPage() {
   const { t } = useI18n();
-  const { categoryId = '' } = useParams();
-  const { categoryById } = useCatalog();
+  const { icdId = '' } = useParams();
   const { icds } = useIcds();
   const { run, busy } = useAction();
   const [view, setView] = useState<TimeFixView | null>(null);
@@ -27,7 +25,6 @@ export function TimeFixPage() {
   const [draft, setDraft] = useState<Draft>(new Map());
   const [warnings, setWarnings] = useState<Problem[]>([]);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const category = categoryById.get(categoryId);
   const dirty = !sameDraft(draft, saved);
 
   // `run` changes with the language; loading must not (it would throw away unsaved edits)
@@ -36,13 +33,13 @@ export function TimeFixPage() {
 
   useEffect(() => {
     void runRef.current(async () => {
-      const loaded = await api.timeFix(categoryId);
+      const loaded = await api.timeFix(icdId);
       setView(loaded);
       setSaved(draftOf(loaded.profile?.messages));
       setDraft(draftOf(loaded.profile?.messages));
       setWarnings(loaded.warnings);
     });
-  }, [categoryId]);
+  }, [icdId]);
 
   // the browser asks before leaving the page with unsaved changes
   useEffect(() => {
@@ -53,7 +50,7 @@ export function TimeFixPage() {
   }, [dirty]);
 
   const save = () => run(async () => {
-    const result = await api.saveTimeFix(categoryId, messagesOf(draft));
+    const result = await api.saveTimeFix(icdId, messagesOf(draft));
     setSaved(draftOf(result.profile.messages));
     setDraft(draftOf(result.profile.messages));
     setWarnings(result.warnings);
@@ -67,9 +64,9 @@ export function TimeFixPage() {
     <div>
       <div className="page-head">
         <div className="col" style={{ gap: 4 }}>
-          <Link to="/catalog" className="small muted">{t('tf.back')}</Link>
-          <h1>{t('tf.title')}{category ? <> · <bdi>{category.name}</bdi></> : null}</h1>
-          {view?.icdId && <span className="small muted">{t('tf.icd')}: <bdi>{icdName}</bdi> <span className="mono ltr">({view.icdId})</span></span>}
+          <Link to="/icds" className="small muted">{t('tf.back')}</Link>
+          <h1>{t('tf.title')}{icdName ? <> · <bdi>{icdName}</bdi></> : null}</h1>
+          {view?.icdId && <span className="small muted">{t('tf.appliesTo')} <span className="mono ltr">({view.icdId})</span></span>}
         </div>
         {tree && (
           <div className="row" style={{ gap: 8 }}>

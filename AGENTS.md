@@ -13,6 +13,9 @@ PCAP Player: upload a pcap/pcapng capture, cut a time range of one service's tra
   `backend/src/main/resources/webroot/` (git-ignored) and served by the backend.
 - `config/application.example.yml`: configuration template. `tools/gen_samples.py`: generates test
   captures with their expected replay output.
+- `tools/icd-converter/`: Java 17 + JavaParser; legacy annotated message classes → annotation-style ICD
+  JSON. The backend compiles its sources too (`maven-compiler-plugin` source root) for the ICDs page's converter. `skills/icd-from-annotations/`: the same conversion as a language-model skill (SKILL.md,
+  examples shared with the converter and backend tests, `scripts/check_icd.py`).
 
 ## Build, test, run
 
@@ -40,6 +43,12 @@ cd frontend && npm run dev
 - End-to-end check: `python3 tools/gen_samples.py OUT_DIR` writes captures plus `expected.json`
   (messages, offsets, sha256). Upload them, save records, replay to a local socket and compare.
   `tcp_server.pcapng` mixes link types on purpose and is rejected by libpcap (a known limitation).
+- ICD converter: `cd tools/icd-converter && mvn -q package` (tests convert every skill example).
+  Skill checker tests: `python3 -m unittest discover -s skills/icd-from-annotations/tests`.
+  A change to the annotation-style format touches the loader (`icd/loading/annotationJson`), the converter,
+  the skill (SKILL.md, reference, `check_icd.py`) and the examples together.
+- Scripted runs: `tools/pcap_play.py` (stdlib only) plays records / an event / a tag through `POST /api/sessions/group`
+  and waits; its tests: `python3 -m unittest discover -s tools/tests`.
 - Load check: `python3 tools/load_test.py --base URL --pid SERVER_PID` plays 10 mixed replays at once
   and reports arrival timing, HTTP latency and server CPU (see README, Resources and behavior under load).
 - The build environment may be an isolated network with internal Maven/npm mirrors: every new
@@ -54,10 +63,14 @@ Backend packages under `backend/src/main/java/com/pcapplayer/`:
 | `configuration` | `AppConfig`, `ConfigLoader` (defaults, then config file, then env vars) |
 | `web`, `web/routes`, `web/live` | HTTP server, one `*Routes` class per area, WebSocket `LiveHub` |
 | `pcapProcessing/{capture,decode,flow,summary,extract,script,diagnostics}` | packet pipeline, in that order |
-| `recordManagement/{service,model,repository}` | catalog business rules, stored data, `CatalogRepository` |
+| `icd/{model,annotations,loading,decode,analysis,timefix,profile,tree,versions}` | ICDs, message decoding, ICD detection, time fixing |
+| `autotag/{rules,archive,job}` | auto tagging: rules and their evaluation, the read-only archive S3, tagging jobs (also events' archive scans) |
+| `sensorTimeline` | the Events page's sensors timeline over the archive's server folders (packets, message types, cutting an event) |
+| `recordManagement/{service,model,repository}` | catalog business rules (records, ICDs, events), stored data, `CatalogRepository` |
 | `uploadHandling` | `UploadService` |
 | `playback`, `playback/model`, `playback/transport` | replay engine, its exchange types, sockets |
-| `persistence`, `persistence/{s3,filesystem}` | `BlobStore` and its implementations, `FileCache` |
+| `persistence`, `persistence/{s3,filesystem,postgres}` | `BlobStore` and its implementations, `FileCache`; the optional PostgreSQL catalog |
+| `cluster` | several pods sharing PostgreSQL: pods, replay limit and targets, Now Playing, calls between pods |
 | `errorHandling` | `ApiException` |
 | `common` | `Json`, `Strings`, `Secrets` |
 
@@ -90,7 +103,10 @@ in `testSupport`. Frontend layout: `api/`, `state/`, `pages/`, `components/`, `u
 - **Layers**: routes only parse requests and call a service; business rules live in services;
   storage is accessed only through `CatalogRepository`.
 - **Catalog writes** go through `CatalogSupport.mutate(...)`. Do slow work (parsing, uploading)
-  before it, outside the lock.
+  before it, outside the lock. With PostgreSQL several pods share the catalog: the lock is cluster-wide,
+  and anything kept only in one pod's memory (running replays, jobs, uploads) needs a cluster path
+  (see `cluster/`). PostgreSQL tests use Testcontainers (`testSupport/PostgresTestDatabase`) and skip
+  without Docker.
 - **Errors**: throw `ApiException(status, code, params, message)`, or `ReplayFailure` in replay code.
   Every `code` needs `err.<CODE>` (warnings: `warn.<CODE>`) in both `i18n/en.ts` and `i18n/he.ts`.
 - **UI strings** go in both `en.ts` and `he.ts`; the Hebrew file must have every English key or the

@@ -2,6 +2,8 @@ package com.pcapplayer.uploadHandling;
 
 import com.pcapplayer.errorHandling.ApiException;
 import com.pcapplayer.pcapProcessing.capture.InvalidCaptureException;
+import com.pcapplayer.pcapProcessing.capture.OpenedPcap;
+import com.pcapplayer.pcapProcessing.capture.PcapInputOpener;
 import com.pcapplayer.pcapProcessing.summary.CaptureScanner;
 import com.pcapplayer.pcapProcessing.summary.CaptureSummary;
 
@@ -25,7 +27,8 @@ import java.util.stream.Stream;
 
 /**
  * Files that were uploaded and scanned but not yet saved as a record. They live under the work
- * directory and expire after a while.
+ * directory and expire after a while. With several pods, an upload another pod received is fetched
+ * from it when it is needed here ({@link UploadSharing}).
  */
 public class UploadService {
 
@@ -44,6 +47,7 @@ public class UploadService {
     private final CaptureScanner scanner;
     private final long expireMs;
     private final Map<String, Upload> uploads = new ConcurrentHashMap<>();
+    private volatile UploadSharing sharing = UploadSharing.NONE;
 
     /** Hashes uploads while the scanner reads them. */
     private final ExecutorService hasher = Executors.newCachedThreadPool(task -> {
@@ -61,6 +65,11 @@ public class UploadService {
         }
     }
 
+    /** Shares uploads with other pods (set once, at start-up, when there are several). */
+    public void share(UploadSharing sharing) {
+        this.sharing = sharing;
+    }
+
     /** A fresh temp path for an incoming upload. */
     public Path newTempPath() {
         return dir.resolve(UUID.randomUUID() + ".upload");
@@ -68,9 +77,49 @@ public class UploadService {
 
     /**
      * Hashes and scans a fully received temp file; both read the whole file, so they run at the same
-     * time. Deletes the file if it is not a valid capture.
+     * time. Deletes the file if it is not a valid capture. A gzipped file (detected by its bytes) is
+     * decompressed first and its name loses the ".gz", so "a.pcap.gz" is stored as the capture "a.pcap".
      */
-    public Upload register(Path temp, String originalName, String uploadedBy) {
+    public Upload register(Path received, String originalName, String uploadedBy) {
+        boolean gzipped;
+        Path temp;
+
+        try {
+            gzipped = PcapInputOpener.isGzipped(received);
+            temp = gzipped ? ungzip(received) : received;
+        } catch (IOException e) {
+            discardQuietly(received);
+            throw ApiException.unprocessable("INVALID_FILE", ApiException.reason(e), "Invalid pcap file: " + e.getMessage());
+        }
+        return registerPlain(temp, PcapInputOpener.cleanName(originalName, gzipped), uploadedBy);
+    }
+
+    /**
+     * Registers a capture that was already decompressed, hashed and scanned (auto-tagging does that
+     * itself). The registry takes ownership of the file.
+     */
+    public Upload registerScanned(Path pcap, String name, long size, String sha256, CaptureSummary summary, String uploadedBy) {
+        Upload upload = new Upload(UUID.randomUUID().toString(), pcap, name, size, sha256, summary, uploadedBy,
+                System.currentTimeMillis());
+        uploads.put(upload.id(), upload);
+        sharing.registered(upload);
+        return upload;
+    }
+
+    /** Decompresses a gzipped upload into a new temp file and deletes the compressed one. */
+    private Path ungzip(Path received) throws IOException {
+        Path plain = newTempPath();
+
+        try {
+            OpenedPcap opened = PcapInputOpener.open(received, null, plain);
+            if (!opened.isPcap()) throw new InvalidCaptureException("The gzipped file does not contain a pcap or pcapng capture");
+            return plain;
+        } finally {
+            discardQuietly(received);
+        }
+    }
+
+    private Upload registerPlain(Path temp, String originalName, String uploadedBy) {
         CompletableFuture<String> hashing = CompletableFuture.supplyAsync(() -> {
             try {
                 return sha256(temp);
@@ -91,6 +140,7 @@ public class UploadService {
             Upload upload = new Upload(UUID.randomUUID().toString(), temp, originalName, Files.size(temp), sha256, summary,
                     uploadedBy, System.currentTimeMillis());
             uploads.put(upload.id(), upload);
+            sharing.registered(upload);
             return upload;
         } catch (IOException e) {
             discardAfter(hashing, temp);
@@ -116,20 +166,36 @@ public class UploadService {
         }
     }
 
+    /** An upload of this pod, or of another pod (then copied here first). */
     public Upload get(String id) {
         Upload upload = uploads.get(id);
+
+        if (upload == null && id != null) {
+            Path target = newTempPath();
+            upload = sharing.fetch(id, target);
+            if (upload != null) uploads.put(id, upload); // another pod received it; it is this pod's copy now
+            else discardQuietly(target);
+        }
         if (upload == null) throw ApiException.notFound("UPLOAD_EXPIRED", Map.of(), "The uploaded file is no longer available; upload it again");
         return upload;
+    }
+
+    /** The file of an upload received by this pod, or null (another pod asks for it). */
+    public Path localPath(String id) {
+        Upload upload = id == null ? null : uploads.get(id);
+        return upload == null ? null : upload.path();
     }
 
     /** Removes the upload from the registry; the caller owns the file afterwards. */
     public void consume(String id) {
         uploads.remove(id);
+        sharing.removed(id);
     }
 
     public void discard(String id) {
         Upload upload = uploads.remove(id);
         if (upload != null) discardQuietly(upload.path());
+        sharing.removed(id);
     }
 
     public void purgeExpired() {
@@ -138,6 +204,7 @@ public class UploadService {
         uploads.values().removeIf(upload -> {
             if (now - upload.createdAtMs() <= expireMs) return false;
             discardQuietly(upload.path());
+            sharing.removed(upload.id());
             return true;
         });
     }

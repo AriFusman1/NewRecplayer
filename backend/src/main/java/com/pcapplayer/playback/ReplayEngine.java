@@ -33,6 +33,10 @@ import java.util.concurrent.Executors;
  */
 public class ReplayEngine {
 
+    /** Slowest and fastest replay speeds (recorded time per real time). */
+    public static final double MIN_SPEED = 0.1;
+    public static final double MAX_SPEED = 100;
+
     /**
      * @param maxActiveReplays      replays running at once, all users together
      * @param groupConnectTimeoutMs how long a group waits for its TCP clients to connect
@@ -78,6 +82,9 @@ public class ReplayEngine {
     /** The global limit; a slot is taken when a replay starts and given back in {@link #finished}. */
     private final ActiveReplays activeReplays;
 
+    /** Shares slots and targets with other pods. */
+    private final ReplayCoordination coordination;
+
     /** Fires group connect timeouts. */
     private final ScheduledExecutorService timers = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "replay-group-timeouts");
@@ -104,11 +111,22 @@ public class ReplayEngine {
     }
 
     ReplayEngine(ScriptSource source, ReplayListener listener, Settings settings, ThreadFactory replayThreads) {
+        this(source, listener, settings, replayThreads, ReplayCoordination.NONE);
+    }
+
+    /** @param coordination shares the replay limit and the targets with other pods ({@link ReplayCoordination#NONE} for one pod) */
+    public ReplayEngine(ScriptSource source, ReplayListener listener, Settings settings, ReplayCoordination coordination) {
+        this(source, listener, settings, Thread::new, coordination);
+    }
+
+    ReplayEngine(ScriptSource source, ReplayListener listener, Settings settings, ThreadFactory replayThreads,
+                 ReplayCoordination coordination) {
         this.source = source;
         this.listener = listener;
         this.settings = settings;
         this.replayThreads = replayThreads;
-        this.activeReplays = new ActiveReplays(settings.maxActiveReplays());
+        this.coordination = coordination;
+        this.activeReplays = new ActiveReplays(settings.maxActiveReplays(), coordination);
         NetWarmup.run();
     }
 
@@ -137,8 +155,17 @@ public class ReplayEngine {
 
     /** @param playlistName the saved playlist being played, recorded in history; null for a draft or a single replay */
     public SessionView start(List<ItemRequest> requests, boolean playlist, String playlistName, String startedBy) {
+        return start(requests, playlist, playlistName, startedBy, 1);
+    }
+
+    /**
+     * @param speed recorded time played per real time: 1 = as recorded (the default), up to {@link #MAX_SPEED}
+     * @throws ReplayFailure INVALID_SPEED, and the codes of {@link #start(List, boolean, String)}
+     */
+    public SessionView start(List<ItemRequest> requests, boolean playlist, String playlistName, String startedBy, double speed) {
         if (requests.isEmpty()) throw new ReplayFailure("EMPTY_PLAYLIST", Map.of(), "Nothing to play");
-        ReplaySession session = new ReplaySession(this, playlist, playlistName, startedBy, toItems(requests));
+        requireSpeed(speed);
+        ReplaySession session = new ReplaySession(this, playlist, playlistName, startedBy, toItems(requests), speed);
         activeReplays.take(1); // a playlist plays one item at a time, so it takes one slot
 
         try {
@@ -161,6 +188,13 @@ public class ReplayEngine {
      *                       INVALID_TARGET, START_FAILED, SHUTTING_DOWN
      */
     public List<SessionView> startGroup(List<ItemRequest> requests, String startedBy) {
+        return startGroup(requests, startedBy, 1);
+    }
+
+    /** @param speed the same for every record of the group, so they stay together: 1 = as recorded */
+    public List<SessionView> startGroup(List<ItemRequest> requests, String startedBy, double speed) {
+        requireSpeed(speed);
+
         if (requests.size() < MIN_GROUP_SIZE) { // one recording is played with Play, not Play together
             throw new ReplayFailure("GROUP_TOO_SMALL", Map.of("min", MIN_GROUP_SIZE, "requested", requests.size()),
                     "Select at least " + MIN_GROUP_SIZE + " recordings to play together");
@@ -172,7 +206,7 @@ public class ReplayEngine {
 
         try {
             for (ItemRequest request : requests) {
-                ReplaySession session = new ReplaySession(this, false, null, startedBy, toItems(List.of(request)));
+                ReplaySession session = new ReplaySession(this, false, null, startedBy, toItems(List.of(request)), speed);
                 SessionItem item = session.firstItem();
 
                 try {
@@ -228,7 +262,7 @@ public class ReplayEngine {
         }, timeoutMs, TimeUnit.MILLISECONDS);
     }
 
-    /** Replays running now (all users), including those waiting for a connection. */
+    /** Replays running now (all users, all pods), including those waiting for a connection. */
     public int activeReplays() {
         return activeReplays.active();
     }
@@ -271,6 +305,7 @@ public class ReplayEngine {
             sessions.remove(session.id);
             session.releasePreAcquired();
             locks.values().removeIf(holder -> holder == session);
+            coordination.releaseSession(session.id);
             activeReplays.release(1);
             changed();
             throw new ReplayFailure("START_FAILED", ReplayFailure.reason(e), "Could not start the replay thread: " + e);
@@ -311,6 +346,11 @@ public class ReplayEngine {
 
     public boolean anyRunning() {
         return !sessions.isEmpty();
+    }
+
+    /** True when the session runs on this pod (with several pods, others run elsewhere). */
+    public boolean runsHere(String sessionId) {
+        return sessions.containsKey(sessionId);
     }
 
     /** Stops every running replay. */
@@ -380,6 +420,7 @@ public class ReplayEngine {
     String acquire(EConnectionMode mode, Target target, ReplaySession owner) {
         String key = lockKey(mode, target);
         // atomic check-and-reserve; throwing leaves the map unchanged
+        ReplaySession before = locks.get(key);
         locks.compute(key, (reserved, holder) -> {
             if (holder != null && holder != owner) {
                 throw new ReplayFailure("TARGET_BUSY", Map.of("target", target.describe(mode), "by", holder.startedBy),
@@ -387,11 +428,20 @@ public class ReplayEngine {
             }
             return owner;
         });
+
+        try {
+            coordination.acquireTarget(key, owner.id, owner.startedBy); // a replay on another pod may hold it
+        } catch (RuntimeException e) {
+            if (before != owner) locks.remove(key, owner);
+            throw e;
+        }
         return key;
     }
 
     void release(String key, ReplaySession owner) {
-        if (key != null) locks.remove(key, owner);
+        if (key == null) return;
+        locks.remove(key, owner);
+        coordination.releaseTarget(key, owner.id);
     }
 
     private static String lockKey(EConnectionMode mode, Target target) {
@@ -430,7 +480,15 @@ public class ReplayEngine {
     void finished(ReplaySession session) {
         sessions.remove(session.id);
         locks.values().removeIf(holder -> holder == session);
+        coordination.releaseSession(session.id);
         activeReplays.release(1);
         changed();
+    }
+
+    private static void requireSpeed(double speed) {
+        if (!(speed >= MIN_SPEED && speed <= MAX_SPEED)) {
+            throw new ReplayFailure("INVALID_SPEED", Map.of("speed", speed, "min", MIN_SPEED, "max", MAX_SPEED),
+                    "Speed must be between " + MIN_SPEED + " and " + MAX_SPEED);
+        }
     }
 }

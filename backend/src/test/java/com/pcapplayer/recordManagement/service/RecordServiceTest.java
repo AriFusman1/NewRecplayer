@@ -33,6 +33,62 @@ class RecordServiceTest {
         taxonomy = fixture.catalog.taxonomy();
     }
 
+    private Record twoPorts(Category category, List<String> tagIds) {
+        return records.create(new RecordService.CreateRequest(null, fixture.file.id(), "sensors", "both", category.id(), tagIds,
+                List.of(5001, 5000), null, CatalogFixture.START_US + 1_000_000, CatalogFixture.END_US - 1_000_000, "test", "NEW_NAME", null));
+    }
+
+    @Test
+    void splitByPortMakesOneRecordPerPortOnTheSameFile() {
+        Category radar = fixture.category("Radar", EConnectionMode.UDP_SERVER);
+        Tag north = taxonomy.createTag("north");
+        Record record = twoPorts(radar, List.of(north.id()));
+
+        List<Record> split = records.splitByPort(record.id(), new RecordService.SplitRequest(null, false, "dana"));
+
+        assertEquals(List.of("sensors [5000]", "sensors [5001]"), split.stream().map(Record::name).toList());
+        assertEquals(List.of(List.of(5000), List.of(5001)), split.stream().map(Record::ports).toList());
+
+        for (Record part : split) {
+            assertEquals(record.fileId(), part.fileId());
+            assertEquals(record.startUs(), part.startUs());
+            assertEquals(record.endUs(), part.endUs());
+            assertEquals(List.of(north.id()), part.tagIds());
+            assertEquals(radar.id(), part.categoryId());
+            assertEquals("dana", part.createdBy());
+        }
+        assertEquals(3, fixture.repo.records().size(), "the original is kept");
+    }
+
+    @Test
+    void splitByPortCanReplaceTheOriginalInItsEvents() {
+        Category radar = fixture.category("Radar", EConnectionMode.UDP_SERVER);
+        Record record = twoPorts(radar, List.of());
+        Record other = fixture.record("other", radar, List.of());
+        String eventId = fixture.catalog.events().create(new EventService.CreateRequest("Launch", "", CatalogFixture.START_US,
+                CatalogFixture.END_US, List.of(record.id(), other.id()), null, "test")).id();
+
+        List<Record> split = records.splitByPort(record.id(), new RecordService.SplitRequest(List.of(5001), true, null));
+
+        assertEquals(1, split.size());
+        assertEquals(null, fixture.repo.record(record.id()), "the original is deleted");
+        assertEquals(List.of(other.id(), split.get(0).id()), fixture.repo.event(eventId).recordIds());
+        assertEquals(record.fileId(), split.get(0).fileId(), "the file stays: the new record uses it");
+    }
+
+    @Test
+    void splitByPortRefusesOnePortAndUnknownPorts() {
+        Category radar = fixture.category("Radar", EConnectionMode.UDP_SERVER);
+        Record single = fixture.record("single", radar, List.of());
+        Record record = twoPorts(radar, List.of());
+
+        assertEquals("SPLIT_ONE_PORT", assertThrows(ApiException.class,
+                () -> records.splitByPort(single.id(), new RecordService.SplitRequest(null, false, null))).code());
+        assertEquals("SPLIT_UNKNOWN_PORT", assertThrows(ApiException.class,
+                () -> records.splitByPort(record.id(), new RecordService.SplitRequest(List.of(6000), false, null))).code());
+        assertEquals(2, fixture.repo.records().size(), "nothing was made");
+    }
+
     @Test
     void updateMovesTheRecordToACategoryWithTheSameMode() {
         Category radar = fixture.category("Radar", EConnectionMode.UDP_SERVER);

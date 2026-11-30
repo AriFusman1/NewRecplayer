@@ -9,6 +9,8 @@ interface Props {
   onClose: () => void;
   children: ReactNode;
   className?: string;
+  /** Opens above the anchor (for the bottom bar's menus). */
+  above?: boolean;
 }
 
 /**
@@ -16,7 +18,7 @@ interface Props {
  * into <body>, so a scrolling table around the field can't clip it. It follows the field when the
  * page scrolls, and closes on Esc or a click outside both the field and the panel.
  */
-export function Popover({ anchor, onClose, children, className }: Props) {
+export function Popover({ anchor, onClose, children, className, above = false }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const [rect, setRect] = useState<DOMRect | null>(() => anchor?.getBoundingClientRect() ?? null);
 
@@ -50,7 +52,7 @@ export function Popover({ anchor, onClose, children, className }: Props) {
   // open towards the middle of the screen, so a panel wider than its field stays visible
   const alignRight = rect.left + rect.width / 2 > window.innerWidth / 2;
   const style = {
-    top: rect.bottom + GAP_PX,
+    ...(above ? { bottom: window.innerHeight - rect.top + GAP_PX } : { top: rect.bottom + GAP_PX }),
     minWidth: rect.width,
     ...(alignRight ? { right: window.innerWidth - rect.right } : { left: rect.left }),
   };

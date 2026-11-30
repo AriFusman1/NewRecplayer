@@ -46,6 +46,7 @@ public class ReplaySession implements Runnable {
 
     /** Guards {@link #items}, {@link #current}, {@link #version} and {@link #log}. */
     private final ReentrantLock lock = new ReentrantLock();
+    private final double speed;
     private final List<SessionItem> items;
     private int current = -1;
     private int version;
@@ -73,6 +74,13 @@ public class ReplaySession implements Runnable {
     private static final long GROUP_WAIT_SLICE_MS = 20;
 
     ReplaySession(ReplayEngine engine, boolean playlist, String playlistName, String startedBy, List<SessionItem> items) {
+        this(engine, playlist, playlistName, startedBy, items, 1);
+    }
+
+    /** @param speed recorded time played per real time (1 = as recorded); pauses between playlist items are not sped up */
+    ReplaySession(ReplayEngine engine, boolean playlist, String playlistName, String startedBy, List<SessionItem> items,
+                  double speed) {
+        this.speed = speed;
         this.playlistName = playlist ? playlistName : null;
         this.engine = engine;
         this.playlist = playlist;
@@ -188,7 +196,7 @@ public class ReplaySession implements Runnable {
         long sleepLeft = stateNow == EItemState.SLEEPING ? Math.max(0, sleepUntilMs.get() - System.currentTimeMillis()) : 0;
         return new SessionView(id, playlist, startedBy, startedAtMs, version, stateNow.name(), current, list, progressView,
                 sleepLeft, new ArrayList<>(log), group == null ? null : new SessionView.Group(group.id, group.size,
-                        group.tcpClientCount(), group.connectedClients(), group.started()));
+                        group.tcpClientCount(), group.connectedClients(), group.started()), speed);
     }
 
     // ------------------------------------------------------------------ the session thread
@@ -196,7 +204,9 @@ public class ReplaySession implements Runnable {
     @Override
     public void run() {
         try {
-            for (int index = 0; !stopRequested(); index++) {
+            // the first item always goes through playItem, even when stopped before it began, so it is
+            // recorded in History as STOPPED and its pre-taken target is released the usual way
+            for (int index = 0; index == 0 || !stopRequested(); index++) {
                 SessionItem item = makeCurrent(index);
                 if (item == null) break;
                 playItem(item, index);
@@ -205,7 +215,7 @@ public class ReplaySession implements Runnable {
             }
         } finally {
             try {
-                // stopped before the first item even began: its pre-taken target and port are still held
+                // only if playItem never ran (it failed before the first item): the pre-taken target and port
                 if (firstLockKey != null) releasePreAcquired();
 
                 if (group != null) { // no-op once the group has started; no outcome = stopped before playing
@@ -323,7 +333,7 @@ public class ReplaySession implements Runnable {
             itemControl.checkAlive();
             prepared.set(loaded);
             prefetchNext(index);
-            ItemProgress itemProgress = new ItemProgress(loaded.script().durationNanos(), loaded.script().messageCount());
+            ItemProgress itemProgress = new ItemProgress(loaded.script().durationNanos(), loaded.script().messageCount(), speed);
             progress.set(itemProgress);
             // ready before a group's start signal: nothing slow may happen between the start and the first send
             TimeFixer timeFixer = timeFixerFor(loaded);
@@ -333,7 +343,7 @@ public class ReplaySession implements Runnable {
             ItemPlayer.play(loaded.script(), transport, itemControl, itemProgress, newState -> {
                 state.set(newState);
                 engine.changed();
-            }, this::log, timeFixer, inGroup, startAtNanos);
+            }, this::log, timeFixer, inGroup, startAtNanos, speed);
 
             if (timeFixer != null && timeFixer.stats().clampedValues() > 0) {
                 log("warning", "LOG_TIMEFIX_CLAMPED", Map.of("count", timeFixer.stats().clampedValues()));
@@ -451,7 +461,7 @@ public class ReplaySession implements Runnable {
                 sent, missed, totalMessages, bytes,
                 outcome.result().name(), outcome.result() == EItemStatus.STOPPED ? stoppedBy.get() : null,
                 failure == null ? null : failure.code(), failure == null ? null : failure.params(),
-                playlist ? new HistoryEntry.PlaylistRef(id, index + 1, total, playlistName) : null);
+                playlist ? new HistoryEntry.PlaylistRef(id, index + 1, total, playlistName) : null, speed, id);
     }
 
     Transport createTransport(SessionItem item) {

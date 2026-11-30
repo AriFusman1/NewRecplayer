@@ -5,7 +5,9 @@ import com.pcapplayer.pcapProcessing.script.EConnectionMode;
 import com.pcapplayer.recordManagement.model.Category;
 import com.pcapplayer.recordManagement.model.Tag;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static com.pcapplayer.recordManagement.service.CatalogSupport.nameExists;
@@ -46,10 +48,41 @@ public class TaxonomyService {
         return catalog.mutate(() -> {
             Category old = catalog.requireCategory(id);
             checkCategoryName(trimmedName, id);
-            Category category = new Category(id, trimmedName, old.mode(), old.createdAtMs(), old.icdId());
+            Category category = new Category(id, trimmedName, old.mode(), old.createdAtMs(), old.icdId(), old.sensors());
             writeToStorage(() -> catalog.repo.putCategory(category));
             return category;
         });
+    }
+
+    /**
+     * Archive sensors to categories: each "server:port" key joins its category and leaves any other one.
+     *
+     * @param sensors sensor key → category id
+     */
+    public void mapSensors(Map<String, String> sensors) {
+        if (sensors == null || sensors.isEmpty()) return;
+
+        catalog.mutate(() -> {
+            for (String categoryId : sensors.values()) {
+                catalog.requireCategory(categoryId);
+            }
+
+            for (Category category : catalog.repo.categories()) {
+                List<String> kept = new ArrayList<>(category.sensors().stream().filter(key -> !sensors.containsKey(key)).toList());
+
+                sensors.forEach((key, categoryId) -> {
+                    if (categoryId.equals(category.id()) && !kept.contains(key)) kept.add(key);
+                });
+                if (kept.equals(category.sensors())) continue;
+                Category updated = category.withSensors(kept);
+                writeToStorage(() -> catalog.repo.putCategory(updated));
+            }
+        });
+    }
+
+    /** The category an archive sensor ("server:port") belongs to, or null. */
+    public Category categoryOfSensor(String key) {
+        return catalog.repo.categories().stream().filter(category -> category.sensors().contains(key)).findFirst().orElse(null);
     }
 
     public int categoryUsage(String id) {
@@ -58,7 +91,7 @@ public class TaxonomyService {
     }
 
     /**
-     * Deletes the category and its time-fix profile. Its records move to {@code moveToId} (a category
+     * Deletes the category, its time-fix profile and its auto-tagging rules. Its records move to {@code moveToId} (a category
      * with the same mode, whose own profile then applies to them), or, when that is null, are deleted
      * together with any pcap files no longer used. Tags are global and stay.
      */
@@ -76,6 +109,7 @@ public class TaxonomyService {
 
             writeToStorage(() -> {
                 catalog.repo.deleteProfile(id);
+                catalog.repo.deleteTagRules(id);
                 catalog.repo.deleteCategory(id);
             });
         });
@@ -99,6 +133,32 @@ public class TaxonomyService {
             all.add(tag);
             writeToStorage(() -> catalog.repo.saveTags(all));
             return tag;
+        });
+    }
+
+    /**
+     * The ids of the tags with these names, creating the missing ones (names compared ignoring case).
+     * Auto-tagging puts the names of the matched rules on records this way.
+     */
+    public List<String> ensureTags(List<String> names) {
+        return catalog.mutate(() -> {
+            List<Tag> all = catalog.repo.tags();
+            List<String> ids = new ArrayList<>();
+            boolean added = false;
+
+            for (String name : names) {
+                String trimmedName = requireName(name);
+                Tag tag = all.stream().filter(existing -> existing.name().equalsIgnoreCase(trimmedName)).findFirst().orElse(null);
+
+                if (tag == null) {
+                    tag = new Tag(UUID.randomUUID().toString(), trimmedName);
+                    all.add(tag);
+                    added = true;
+                }
+                if (!ids.contains(tag.id())) ids.add(tag.id());
+            }
+            if (added) writeToStorage(() -> catalog.repo.saveTags(all));
+            return ids;
         });
     }
 

@@ -16,6 +16,7 @@ import { endpointSide } from '../../util/mode';
 import { formatBytes, formatNumber } from '../../util/time';
 import { DuplicateDialog, type Duplicate } from './DuplicateDialog';
 import { PreviewCard } from './PreviewCard';
+import { RelevantPartsPanel } from './RelevantPartsPanel';
 import { SummaryCard } from './SummaryCard';
 import { useDraftPreview } from './useDraftPreview';
 
@@ -73,6 +74,29 @@ export function RecordForm({ upload, draft }: { upload: UploadResult; draft: Rec
     }
   };
 
+  /** One record per part: the first stores the file, the others reuse it. */
+  const saveParts = async (parts: { startUs: number; endUs: number }[]) => {
+    setSaving(true);
+    try {
+      let fileId: string | null = null;
+
+      for (let i = 0; i < parts.length; i++) {
+        const partName = `${name.trim()} (${t('parts.part', { n: i + 1 })})`;
+        const saved = await api.createRecord(body(fileId === null
+          ? { name: partName, startUs: parts[i].startUs, endUs: parts[i].endUs, resolution: 'NEW_NAME' }
+          : { name: partName, startUs: parts[i].startUs, endUs: parts[i].endUs, uploadId: null, fileId, resolution: 'NEW_NAME' }));
+        fileId = saved.fileId;
+      }
+      toast('success', t('parts.saved', { n: parts.length }));
+      finish();
+      navigate('/');
+    } catch (e) {
+      if (!closeIfExpired(e)) showError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const trySave = () => {
     if (!name.trim()) return popup(t('err.title'), t('err.NAME_REQUIRED'));
     if (startUs === null || endUs === null) return popup(t('err.title'), t('err.INVALID_TIME'));
@@ -125,6 +149,10 @@ export function RecordForm({ upload, draft }: { upload: UploadResult; draft: Rec
             </div>
 
             <TagInput selected={tagIds} onChange={setTagIds} />
+
+            <RelevantPartsPanel uploadId={upload.uploadId} categoryId={categoryId} ports={ports} ip={ip.trim() || null}
+              startUs={summary.startUs} endUs={summary.endUs} name={name} busy={saving}
+              onUseRange={setRangeFromGraph} onSaveParts={(parts) => void saveParts(parts)} />
           </div>
         </section>
       </div>
